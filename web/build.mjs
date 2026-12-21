@@ -9,7 +9,7 @@ const res = await build({
   format: 'iife',
   target: 'es2020',
   write: false,
-  loader: { '.glb': 'dataurl', '.png': 'dataurl' },
+  loader: { '.glb': 'dataurl', '.png': 'dataurl', '.woff2': 'dataurl' },
   logLevel: 'warning',
 });
 const js = res.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');

@@ -5,6 +5,11 @@ import { FISH, RARITY, drawFish, depthLabel } from './fish.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
 import { Save } from './save.js';
+import fontUrl from 'galmuri/dist/Galmuri11-Bold.woff2';
+
+// 한글 도트 폰트 (Galmuri, OFL)
+const pixelFont = new FontFace('Galmuri', `url(${fontUrl})`, { weight: '100 900' });
+pixelFont.load().then((f) => document.fonts.add(f)).catch(() => {});
 
 const $ = (id) => document.getElementById(id);
 const input = new Input();
@@ -65,10 +70,12 @@ function setMode(m) {
 }
 
 function fishCanvas(sp, w, h, caught) {
+  // 1/3 크기로 그린 뒤 CSS에서 계단식 확대 → 도트 물고기
   const cv = document.createElement('canvas');
-  cv.width = w * 2; cv.height = h * 2;
+  cv.width = Math.round(w / 3); cv.height = Math.round(h / 3);
+  cv.style.width = `${w}px`;
   const c = cv.getContext('2d');
-  c.scale(2, 2);
+  c.scale(1 / 3, 1 / 3);
   drawFish(c, sp, w / 2, h / 2, w * 0.78, 1, 0.3, caught ? {} : { silhouette: true, silColor: '#1b3a55' });
   return cv;
 }

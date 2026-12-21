@@ -29,19 +29,33 @@ export function floorY(x) {
   return FLOOR[FLOOR.length - 1][1];
 }
 const img = (src) => Object.assign(new Image(), { src });
+// 도트 스타일: 물속 장면은 1/PX 해상도로 그린 뒤 색을 줄이고 계단식으로 확대한다
+const PX = 4, LW = W / PX, LH = H / PX;
+const snap = (v) => Math.round(v / PX) * PX;
+function quantize(ctx) {
+  const im = ctx.getImageData(0, 0, LW, LH), d = im.data;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = Math.min(255, Math.round(d[i] / 20) * 20);
+    d[i + 1] = Math.min(255, Math.round(d[i + 1] / 20) * 20);
+    d[i + 2] = Math.min(255, Math.round(d[i + 2] / 20) * 20);
+  }
+  ctx.putImageData(im, 0, 0);
+}
 
 export class Fishing2D {
   constructor(canvas, sfx) {
     this.cv = canvas;
     canvas.width = W;
     canvas.height = H;
-    this.ctx = canvas.getContext('2d');
+    this.main = this.ctx = canvas.getContext('2d');
+    this.lo = Object.assign(document.createElement('canvas'), { width: LW, height: LH });
+    this.lctx = this.lo.getContext('2d', { willReadFrequently: true });
     this.sfx = sfx;
     this.layers = [img(bg0), img(bg1), img(bg2)];
     this.t = 0;
     this.phase = 'idle';
     this.bubbles = [];
-    this.motes = Array.from({ length: 50 }, () => ({ x: rand(0, W), y: rand(SURF + 10, H), r: rand(1, 2.5), s: rand(4, 14) }));
+    this.motes = Array.from({ length: 50 }, () => ({ x: rand(0, W), y: rand(SURF + 10, H), r: rand(2.5, 4), s: rand(4, 14) }));
   }
 
   /** opts: { spot, spotName, power, bonus, onEnd(result) } */
@@ -87,7 +101,7 @@ export class Fishing2D {
 
     // 배경 입자
     for (const m of this.motes) { m.x -= m.s * dt; if (m.x < -5) m.x = W + 5; }
-    if (Math.random() < dt * 3) this.bubbles.push({ x: rand(0, W), y: H + 10, r: rand(2, 6), v: rand(40, 90) });
+    if (Math.random() < dt * 3) this.bubbles.push({ x: rand(0, W), y: H + 10, r: rand(4, 8), v: rand(40, 90) });
     for (let i = this.bubbles.length - 1; i >= 0; i--) {
       const b = this.bubbles[i];
       b.y -= b.v * dt; b.x += Math.sin(t * 3 + b.r) * 0.3;
@@ -336,7 +350,11 @@ export class Fishing2D {
 
   // ======================= DRAW =======================
   draw() {
-    const c = this.ctx, t = this.t;
+    const t = this.t;
+    // 1) 저해상도 캔버스에 물속 장면
+    const c = (this.ctx = this.lctx);
+    c.setTransform(1 / PX, 0, 0, 1 / PX, 0, 0);
+    c.imageSmoothingEnabled = true;
     c.clearRect(0, 0, W, H);
     this.drawLayer(this.layers[0], Math.sin(t * 0.15) * 8, 1.012);
 
@@ -360,13 +378,18 @@ export class Fishing2D {
       c.beginPath(); c.arc(b.x, b.y, b.r, 0, 7); c.fill();
     }
     this.drawLanding();
+    quantize(c);
+    // 2) 화면 캔버스에 계단식 확대 + UI(도트 폰트)
+    const m = (this.ctx = this.main);
+    m.imageSmoothingEnabled = false;
+    m.drawImage(this.lo, 0, 0, W, H);
     this.drawUI();
   }
 
   drawLayer(im, ox, s) {
     if (!im.complete) return;
     const w = W * s, h = H * s;
-    this.ctx.drawImage(im, (W - w) / 2 + ox, (H - h) / 2, w, h);
+    this.ctx.drawImage(im, snap((W - w) / 2 + ox), snap((H - h) / 2), w, h);
   }
 
   drawFishEntity(f) {
@@ -416,8 +439,8 @@ export class Fishing2D {
     const c = this.ctx, tip = this.rodTip(), b = this.bobber, hk = this.hook;
     if (this.snapped) return;
     const by = b.y + b.dip * 0.4;
-    c.strokeStyle = 'rgba(255,255,255,0.9)';
-    c.lineWidth = 1.6;
+    c.strokeStyle = 'rgba(255,255,255,0.95)';
+    c.lineWidth = 4;
     c.beginPath();
     c.moveTo(tip.x, tip.y);
     const sag = this.fight ? 5 : 40;
@@ -428,7 +451,7 @@ export class Fishing2D {
       c.beginPath(); c.moveTo(b.x, by); c.lineTo(hk.x, hk.y); c.stroke();
       if (!this.fight) {
         // 바늘 + 미끼
-        c.strokeStyle = '#ccd'; c.lineWidth = 2.5;
+        c.strokeStyle = '#ccd'; c.lineWidth = 4;
         c.beginPath(); c.moveTo(hk.x, hk.y); c.lineTo(hk.x, hk.y + 12); c.arc(hk.x - 5, hk.y + 12, 5, 0, Math.PI); c.stroke();
         c.fillStyle = '#e57a9a';
         c.beginPath(); c.ellipse(hk.x - 5, hk.y + 16, 6, 3.5, Math.sin(this.t * 4) * 0.4, 0, 7); c.fill();
@@ -446,7 +469,7 @@ export class Fishing2D {
 
   drawSurfaceFx() {
     const c = this.ctx;
-    c.lineWidth = 2;
+    c.lineWidth = 5;
     for (const w of this.waves) {
       const k = w.t / 1.2;
       c.strokeStyle = `rgba(255,255,255,${0.7 * (1 - k)})`;
@@ -470,10 +493,12 @@ export class Fishing2D {
     const c = this.ctx, t = this.t;
     c.textBaseline = 'middle';
     // 왼쪽 위: 장소 / 수심
-    panel(c, 24, 24, 300, 92);
-    text(c, `📍 ${this.spotName}`, 46, 52, 28, '#fff', 'left');
+    // 왼쪽 아래 (위쪽의 낚시꾼을 가리지 않게)
+    const py = H - 200;
+    panel(c, 24, py, 300, 96);
+    text(c, `📍 ${this.spotName}`, 48, py + 32, 33, '#fff', 'left');
     const depthM = Math.max(0, (this.hook.y - SURF) / PX_PER_M);
-    text(c, `수심 ${depthM.toFixed(1)} m`, 46, 92, 24, '#9fd8ff', 'left');
+    text(c, `수심 ${depthM.toFixed(1)} m`, 48, py + 70, 22, '#9fd8ff', 'left');
 
     if (this.phase === 'bite') {
       const s = 1 + Math.sin(t * 30) * 0.08;
@@ -548,16 +573,21 @@ function roundRect(c, x, y, w, h, r) {
   c.arcTo(x, y, x + w, y, r);
   c.closePath();
 }
+// 도트 패널: 모서리가 계단처럼 깎인 사각형 + 밝은 테두리
 function panel(c, x, y, w, h) {
-  c.fillStyle = 'rgba(8,28,48,0.62)';
-  roundRect(c, x, y, w, h, 16);
-  c.fill();
+  x = snap(x); y = snap(y); w = snap(w); h = snap(h);
+  const b = 4;
+  c.fillStyle = '#dff1ff';
+  c.fillRect(x + b, y, w - 2 * b, h); c.fillRect(x, y + b, w, h - 2 * b);
+  c.fillStyle = 'rgba(10,32,58,0.92)';
+  c.fillRect(x + 2 * b, y + b, w - 4 * b, h - 2 * b); c.fillRect(x + b, y + 2 * b, w - 2 * b, h - 4 * b);
 }
-const FONT = '"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","WenQuanYi Zen Hei",sans-serif';
+const FONT = 'Galmuri,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","WenQuanYi Zen Hei",sans-serif';
 function text(c, s, x, y, size, color, align = 'left', stroke = false) {
+  size = Math.max(22, Math.round(size / 11) * 11); // 도트 폰트는 11px 배수에서 선명하다
   c.font = `bold ${size}px ${FONT}`;
   c.textAlign = align;
-  if (stroke) { c.lineWidth = size * 0.16; c.strokeStyle = 'rgba(5,20,35,0.85)'; c.strokeText(s, x, y); }
+  if (stroke) { c.lineWidth = Math.round(size / 11) * 2; c.lineJoin = 'miter'; c.strokeStyle = '#08182a'; c.strokeText(s, x, y); }
   c.fillStyle = color;
   c.fillText(s, x, y);
 }

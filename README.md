@@ -38,3 +38,9 @@
 ```bash
 cd web && npm install && npm run build   # → web/index.html
 ```
+
+## 아트 스타일
+도트(픽셀아트) 느낌으로 렌더한다.
+- 3D: 낮은 해상도(세로 약 250px)로 렌더한 뒤 계단식 확대, 3단계 툰 명암, 해안선 거품·물결이 있는 도트 물 셰이더
+- 2D: 물속 장면을 1/4 해상도로 그리고 색 수를 줄여 확대
+- 글꼴: [Galmuri](https://github.com/quiple/galmuri) (SIL Open Font License 1.1)
