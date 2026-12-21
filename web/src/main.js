@@ -16,7 +16,7 @@ const input = new Input();
 const sfx = new Sfx();
 const save = new Save();
 const world = new World3D($('three'));
-const hunt = new Hunt($('huntUI'), world, sfx);
+const hunt = new Hunt($('huntUI'), world, sfx, $('dice3d'));
 
 let mode = 'loading'; // loading | title | explore | busy | fishing | result | dex
 let prevMode = 'explore';

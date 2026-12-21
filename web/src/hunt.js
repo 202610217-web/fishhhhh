@@ -2,6 +2,7 @@
 // 물고기는 반투명한 물 아래에서 헤엄치는 도트 스프라이트, 조준경은 화면 위 오버레이.
 // 흐름: intro → aim(조준) → shot(작살 비행) → hit(폭발) → dice(행운 주사위) → reveal(확률·변이 공개) → … → summary
 import * as THREE from 'three';
+import { Dice3D } from './dice3d.js';
 import { pickSpecies, drawFish, RARITY, FISH, MUTATIONS, rollDice, rollMutation, coinsFor, mutatedLook, spriteAspect, fitLen } from './fish.js';
 
 const VW = 1920, VH = 1080;          // 오버레이 UI 가상 해상도
@@ -9,6 +10,12 @@ const AMMO = 6, RELOAD = 0.5, SPEED = 32;
 const LANES = [0, 3, 6, 9];   // 물이 깊어지는 지점부터의 바다 쪽 거리(m)
 const MAX_FISH = 10, SIDE = 15;
 const SCOPE_R = 150, SCOPE_ZOOM = 2.0;
+// 확률(N분의 1)이 이 값을 넘을 때마다 크게 외친다
+const TIERS = [
+  [10, 'BIG!', '#9fe870'], [100, 'HUGE!', '#5fd3ff'], [1e3, 'GIGANTIC!', '#ffd23f'], [1e4, 'MASSIVE!', '#ff9f3f'],
+  [1e5, 'COLOSSAL!', '#ff5f5f'], [1e6, 'TITANIC!', '#ff5fe0'], [1e7, 'GODLIKE!', '#fff3a0'],
+];
+const silScale = (logn) => Math.min(1.4, 0.5 + 0.13 * logn); // 확률이 낮을수록 실루엣이 커진다
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -40,7 +47,8 @@ function framesFor(sp) {
 }
 
 export class Hunt {
-  constructor(canvas, world, sfx) {
+  constructor(canvas, world, sfx, diceCanvas) {
+    this.dice3d = new Dice3D(diceCanvas);
     this.cv = canvas;
     this.ctx = canvas.getContext('2d');
     this.world = world;
@@ -101,7 +109,7 @@ export class Hunt {
     this.parts = [];
     this.harpoon = null;
   }
-  stop() { this.clearFish(); this.phase = 'idle'; }
+  stop() { this.clearFish(); this.dice3d.hide(); this.phase = 'idle'; }
 
   // ---------- 물고기 ----------
   isWater(p, y) { return this.world.terrainAt(p.x, p.z) < y - 0.5; }
@@ -335,33 +343,46 @@ export class Hunt {
     c.coins = coinsFor(c.sp, c.cm, c.mut);
     if (c.mut >= 0 && MUTATIONS[c.mut].scale) c.cm = Math.round(c.cm * MUTATIONS[c.mut].scale * 10) / 10;
     c.odds = speciesOdds(this.spot, c.sp) * (c.mut >= 0 ? MUTATIONS[c.mut].odds : 1);
-    c.faces = [1, 1, 1, 1];
-    c.landed = 0; c.shown = 1; c.roll = 0;
+    c.landed = 0; c.shown = 1;
+    // 확률이 낮을수록 공개 연출이 길어진다
+    c.logOdds = Math.log10(c.odds);
+    c.rev = Math.min(4.6, Math.max(1.8, 1.1 + 0.5 * c.logOdds));
+    c.tier = -1; c.tierT = 0;
+    this.dice3d.roll(c.dice);
     this.phase = 'dice';
     this.timer = 0;
   }
   updateDice(dt, action) {
-    const c = this.cur;
+    const c = this.cur, d = this.dice3d;
     this.timer += dt;
-    if (action && this.timer > 0.3) this.timer = Math.max(this.timer, 2.0);
-    if ((c.roll -= dt) <= 0) { c.roll = 0.06; for (let i = c.landed; i < 4; i++) c.faces[i] = 1 + Math.floor(Math.random() * 6); }
-    while (c.landed < 4 && this.timer >= 0.55 + c.landed * 0.4) {
-      c.faces[c.landed] = c.dice[c.landed];
-      this.sfx.dice(c.landed);
-      c.landed++;
-      this.world.shake = Math.max(this.world.shake, 0.2);
-    }
+    if (action && this.timer > 0.3) this.timer = Math.max(this.timer, d.settleAt(3) + 0.1); // 넘기기
+    const hits = d.hits(this.timer);
+    while ((c.hit || 0) < hits) { this.sfx.dice(c.hit || 0); c.hit = (c.hit || 0) + 1; this.world.shake = Math.max(this.world.shake, 0.15); }
+    const settled = d.settled(this.timer);
+    while (c.landed < settled) { c.landed++; this.sfx.tick(); }
     const target = c.dice.slice(0, c.landed).reduce((a, b) => a * b, 1);
     c.shown += (target - c.shown) * Math.min(1, dt * 10);
-    if (this.timer > 2.6) { c.shown = c.luck; this.phase = 'reveal'; this.timer = 0; c.tick = 0; }
+    d.update(this.timer);
+    if (this.timer > d.settleAt(3) + 0.9) { c.shown = c.luck; d.hide(); this.phase = 'reveal'; this.timer = 0; c.tick = 0; }
+  }
+  /** 공개 연출 중 지금 보이는 확률의 log10 */
+  revealLog(T) {
+    const c = this.cur, k = Math.min(1, T / (c.rev - 0.2));
+    return Math.pow(k, 1.15) * c.logOdds;
   }
   updateReveal(dt, action) {
-    const c = this.cur, prev = this.timer, REV = 1.7;
+    const c = this.cur, prev = this.timer, REV = c.rev;
     this.timer += dt;
     if (this.timer < REV) {
       if (action && prev > 0.2) this.timer = REV;
       if ((c.tick -= dt) <= 0) { c.tick = 0.07; this.sfx.tick(); }
     }
+    // 단계(BIG, HUGE, …)를 넘을 때마다 외치기
+    c.tierT += dt;
+    const logn = this.revealLog(Math.min(this.timer, REV));
+    let tier = -1;
+    TIERS.forEach(([v], i) => { if (logn >= Math.log10(v)) tier = i; });
+    if (tier > c.tier) { c.tier = tier; c.tierT = 0; this.sfx.tier(tier); this.world.shake = Math.max(this.world.shake, 0.25 + tier * 0.08); }
     if (prev < REV && this.timer >= REV) {
       this.sfx.reveal();
       if (c.mut >= 0 || c.sp.rarity >= 3) this.sfx.success();
@@ -454,7 +475,7 @@ export class Hunt {
       aim: '마우스 / ←→↑↓ 조준 · 클릭 / SPACE 발사 · 물고기 앞쪽을 노리세요 · Esc 그만하기',
       reveal: 'SPACE / 클릭으로 계속', summary: 'SPACE / 클릭으로 돌아가기',
     };
-    if (hints[this.phase] && !(this.phase === 'reveal' && this.timer < 2.3)) {
+    if (hints[this.phase] && !(this.phase === 'reveal' && this.timer < this.cur.rev + 0.6)) {
       panel(c, VW / 2 - 600, VH - 74, 1200, 52);
       text(c, hints[this.phase], VW / 2, VH - 48, 22, '#fff4dc', 'center');
     }
@@ -473,42 +494,58 @@ export class Hunt {
 
   drawDice() {
     const c = this.ctx, cur = this.cur;
-    this.dim(0.4);
-    text(c, '행운 주사위!', VW / 2, 250, 44, '#fff4dc', 'center', true);
-    const size = 150, gap = 40, x0 = VW / 2 - (4 * size + 3 * gap) / 2, y0 = 330;
-    for (let i = 0; i < 4; i++) {
-      const landed = i < cur.landed, jig = landed ? 0 : Math.sin(this.t * 40 + i) * 10;
-      const x = x0 + i * (size + gap), y = y0 + jig;
-      panelColor(c, x, y, size, size, landed ? '#fff4dc' : '#c9a878', landed ? '#ffd23f' : '#8a6a48');
-      text(c, `×${cur.faces[i]}`, x + size / 2, y + size / 2 + 4, 66, landed && cur.faces[i] >= 5 ? '#d0401f' : '#3b2414', 'center');
+    this.dim(0.45);
+    text(c, '행운 주사위!', VW / 2, 200, 55, '#fff4dc', 'center', true);
+    // 멈춘 주사위 위에 배수 표시 (주사위 자체는 위쪽 3D 캔버스)
+    for (let i = 0; i < cur.landed; i++) {
+      const p = this.toV(this.dice3d.labelPos(i).x, this.dice3d.labelPos(i).y);
+      text(c, `×${cur.dice[i]}`, p.x, p.y - 20, 44, cur.dice[i] >= 5 ? '#ff7a4a' : '#ffdf3f', 'center', true);
     }
     const luck = Math.round(cur.shown), big = luck >= 100;
-    text(c, `LUCK ×${fmt(luck)}`, VW / 2, 600, big ? 99 : 77, big ? '#ff5fe0' : '#ffdf3f', 'center', true);
+    text(c, `LUCK ×${fmt(luck)}`, VW / 2, 760, big ? 99 : 77, big ? '#ff5fe0' : '#ffdf3f', 'center', true);
+  }
+
+  drawTier(y, size) {
+    const c = this.ctx, cur = this.cur;
+    if (cur.tier < 0) return;
+    const [, word, col] = TIERS[cur.tier], k = Math.min(1, cur.tierT / 0.18);
+    const pop = k < 1 ? 1.6 - 0.6 * k : 1 + Math.sin(cur.tierT * 8) * 0.03;
+    c.save();
+    c.translate(VW / 2, y);
+    c.rotate(Math.sin(cur.tierT * 5) * 0.04 - 0.04);
+    c.scale(pop, pop);
+    text(c, word, 0, 0, size + cur.tier * 6, col, 'center', true);
+    c.restore();
   }
 
   drawReveal() {
-    const c = this.ctx, cur = this.cur, T = this.timer, REV = 1.7;
-    this.dim(0.6);
-    const cx = VW / 2, cy = 420, L = fitLen(cur.sp, 460, 300), r = RARITY[cur.sp.rarity];
+    const c = this.ctx, cur = this.cur, T = this.timer, REV = cur.rev;
+    this.dim(0.62);
+    const cx = VW / 2, cy = 440, L0 = fitLen(cur.sp, 380, 220), r = RARITY[cur.sp.rarity];
     if (T < REV) {
-      const k = Math.min(1, T / (REV - 0.15)), n = Math.max(2, Math.pow(cur.odds, k * k));
-      drawFish(c, cur.sp, cx + k * 10 * Math.sin(T * 60), cy, L, 1, this.t, { silhouette: true, silColor: '#2a1a10', wag: 2 });
-      text(c, '?', cx, cy, 99, '#fff4dc', 'center', true);
-      text(c, `${fmt(n)}분의 1`, cx, cy + 190, 77, n > 1000 ? '#ff5fe0' : '#fff4dc', 'center', true);
-      text(c, `LUCK ×${fmt(cur.luck)}`, cx, 180, 44, '#ffdf3f', 'center', true);
+      // 확률이 올라갈수록 실루엣이 커지고 더 세게 떨린다
+      const logn = this.revealLog(T), n = Math.max(2, Math.pow(10, logn)), sc = silScale(logn);
+      const sh = (2 + logn * 3) * Math.sin(T * 60);
+      drawFish(c, cur.sp, cx + sh, cy, L0 * sc, 1, this.t, { silhouette: true, silColor: '#2a1a10', wag: 2 });
+      text(c, '?', cx, cy, 66 + logn * 11, '#fff4dc', 'center', true);
+      text(c, `${fmt(n)}분의 1`, cx, cy + 250, 77, cur.tier >= 0 ? TIERS[cur.tier][2] : '#fff4dc', 'center', true);
+      text(c, `LUCK ×${fmt(cur.luck)}`, cx, 1000 - 40, 33, '#ffdf3f', 'center', true);
+      this.drawTier(150, 88);
       return;
     }
     const mut = cur.mut >= 0 ? MUTATIONS[cur.mut] : null, u = Math.min(1, (T - REV) / 0.25);
+    const sc = silScale(cur.logOdds);
     c.save(); c.translate(cx, cy); c.rotate(this.t * 0.4);
     c.fillStyle = mut ? mut.color : r.color; c.globalAlpha = 0.18;
-    for (let i = 0; i < 12; i++) { c.rotate(Math.PI / 6); c.fillRect(0, -26, 700, 52); }
+    for (let i = 0; i < 12; i++) { c.rotate(Math.PI / 6); c.fillRect(0, -26, 900, 52); }
     c.restore(); c.globalAlpha = 1;
-    drawFish(c, mutatedLook(cur.sp, cur.mut, this.t), cx, cy, L * (0.6 + 0.4 * u), 1, this.t, { wag: 1.5 });
-    if (mut) text(c, `✦ ${mut.name} ✦`, cx, 170, 66, mut.color, 'center', true);
-    text(c, `${'★'.repeat(r.stars)} ${r.name}`, cx, mut ? 236 : 190, 33, r.color, 'center', true);
-    text(c, cur.sp.name, cx, cy + 170, 66, '#fff4dc', 'center', true);
-    text(c, `${cur.cm.toFixed(1)} cm · ${fmt(cur.odds)}분의 1`, cx, cy + 236, 33, '#f2c46a', 'center', true);
-    text(c, `+${fmt(cur.coins * Math.min(1, (T - REV) / 0.8))} 🪙`, cx, cy + 306, 55, '#ffd23f', 'center', true);
+    drawFish(c, mutatedLook(cur.sp, cur.mut, this.t), cx, cy, L0 * sc * (0.85 + 0.15 * u), 1, this.t, { wag: 1.5 });
+    this.drawTier(95, 66);
+    if (mut) text(c, `✦ ${mut.name} ✦`, cx, 175, 55, mut.color, 'center', true);
+    text(c, `${'★'.repeat(r.stars)} ${r.name}`, cx, mut ? 232 : 190, 33, r.color, 'center', true);
+    text(c, cur.sp.name, cx, cy + 230, 66, '#fff4dc', 'center', true);
+    text(c, `${cur.cm.toFixed(1)} cm · ${fmt(cur.odds)}분의 1`, cx, cy + 296, 33, '#f2c46a', 'center', true);
+    text(c, `+${fmt(cur.coins * Math.min(1, (T - REV) / 0.8))} 🪙`, cx, cy + 360, 55, '#ffd23f', 'center', true);
   }
 
   drawSummary() {
