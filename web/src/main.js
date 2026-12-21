@@ -1,7 +1,7 @@
 // 게임 상태 머신: title → explore(3D) → (던지기·전환) → fishing(2D 작살 사냥) → result → (전환) → explore
 import { World3D } from './world3d.js';
 import { Fishing2D, W as W2D, H as H2D } from './fishing2d.js';
-import { FISH, RARITY, MUTATIONS, drawFish, depthLabel, mutatedLook } from './fish.js';
+import { FISH, RARITY, MUTATIONS, drawFish, depthLabel, mutatedLook, fitLen } from './fish.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
 import { Save } from './save.js';
@@ -66,13 +66,13 @@ function setMode(m) {
 }
 
 function fishCanvas(sp, w, h, caught, mut = -1) {
-  // 1/3 크기로 그린 뒤 CSS에서 계단식 확대 → 도트 물고기
-  const cv = document.createElement('canvas');
-  cv.width = Math.round(w / 3); cv.height = Math.round(h / 3);
+  // 도트 한 칸 = 캔버스 1px 로 그린 뒤 CSS에서 계단식 확대
+  const P = 4, cv = document.createElement('canvas');
+  cv.width = Math.round(w / P); cv.height = Math.round(h / P);
   cv.style.width = `${w}px`;
   const c = cv.getContext('2d');
-  c.scale(1 / 3, 1 / 3);
-  drawFish(c, mutatedLook(sp, mut), w / 2, h / 2, w * 0.78, 1, 0.3, caught ? {} : { silhouette: true, silColor: '#1b3a55' });
+  const L = fitLen(sp, cv.width * 0.86, cv.height * 0.86);
+  drawFish(c, mutatedLook(sp, mut), cv.width / 2, cv.height / 2, L, 1, 0.3, { px: 1, wag: 0, ...(caught ? {} : { silhouette: true, silColor: '#1b3a55' }) });
   return cv;
 }
 
@@ -247,7 +247,7 @@ applyTouch();
 for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => sfx.init(), { passive: true });
 
 // 디버그/테스트용 핸들
-window.__fish = { world, fishing, input, save, FISH, get mode() { return mode; } };
+window.__fish = { world, fishing, input, save, FISH, drawFish, mutatedLook, get mode() { return mode; } };
 
 world.load().then(() => {
   show($('loading'), false);

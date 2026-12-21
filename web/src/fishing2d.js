@@ -1,7 +1,7 @@
 // 2D 작살 사냥 모드: 블렌더에서 렌더한 물속 단면 레이어 3장 위에서 하는 사냥 미니게임.
 // 흐름: intro("물고기를 쏘세요!") → aim(조준경으로 조준) → shot(작살 비행) → hit(폭발)
 //       → dice(행운 주사위 4개) → reveal(확률 카운트 + 변이 공개) → aim … 작살을 다 쓰면 summary
-import { pickSpecies, drawFish, RARITY, FISH, MUTATIONS, rollDice, rollMutation, coinsFor, mutatedLook } from './fish.js';
+import { pickSpecies, drawFish, RARITY, FISH, MUTATIONS, rollDice, rollMutation, coinsFor, mutatedLook, spriteAspect, fitLen } from './fish.js';
 import bg0 from '../../art/export/fishing2d_layer0_background.png';
 import bg1 from '../../art/export/fishing2d_layer1_midground.png';
 import bg2 from '../../art/export/fishing2d_layer2_foreground.png';
@@ -97,7 +97,8 @@ export class Fishing2D {
   spawnFish(initial) {
     const sp = pickSpecies(this.spot, 0);
     const cm = rand(sp.len[0], sp.len[1]);
-    const L = clamp(40 + cm * 1.2, 50, 230);
+    const L = clamp(36 + Math.sqrt(cm) * 15, 60, 300) * (sp.art && sp.art.kind === 'seahorse' ? 0.6 : 1);
+    const asp = spriteAspect(sp);
     const dir = Math.random() < 0.5 ? 1 : -1;
     const x = initial ? rand(600, W - 100) : dir > 0 ? -L : W + L;
     // 어종 수심 범위와 가장 가까운 줄에서 헤엄친다
@@ -105,7 +106,7 @@ export class Fishing2D {
     const lane = LANES.reduce((b, l) => (Math.abs(l - want) < Math.abs(b - want) ? l : b), LANES[0]);
     const y = depthToY(lane) + rand(-20, 20);
     const speed = (70 + sp.speed * 1.1 + sp.rarity * 25) * rand(0.85, 1.15);
-    return { sp, cm, L, x, y, baseY: y, dir, speed, ph: rand(0, 7), timer: rand(1, 3), scare: 0 };
+    return { sp, cm, L, asp, x, y, baseY: y, dir, speed, ph: rand(0, 7), timer: rand(1, 3), scare: 0 };
   }
 
   say(text, color = '#fff', dur = 1.4) { this.msg = { text, color, t: 0, dur }; }
@@ -211,7 +212,7 @@ export class Fishing2D {
       f.x += f.dir * v * dt;
       const amp = sp.move === 'dive' ? 45 : sp.move === 'zigzag' ? 26 : sp.move === 'glide' || sp.move === 'hop' ? 4 : 12;
       f.y = f.baseY + Math.sin(t * (sp.move === 'dive' ? 0.9 : 1.5) + f.ph) * amp;
-      f.y = clamp(f.y, SURF + 25, floorY(f.x) - f.L * 0.25);
+      f.y = clamp(f.y, SURF + 20 + f.L * f.asp * 0.4, floorY(f.x) - f.L * f.asp * 0.3);
       if (f.x < -280 || f.x > W + 280) this.fish.splice(i, 1);
     }
     if ((this.spawnT -= dt) <= 0 && this.fish.length < MAX_FISH) {
@@ -250,7 +251,7 @@ export class Fishing2D {
     // 도착: 작살 끝 주변 타원 안에 있는 물고기 중 가장 가까운 것을 맞힌다
     let best = null, bestD = 1e9;
     for (const f of this.fish) {
-      const rx = f.L * 0.55 + 16, ry = f.L * 0.32 + 16;
+      const rx = f.L * 0.5 + 16, ry = f.L * f.asp * 0.45 + 16;
       const q = ((h.x - f.x) / rx) ** 2 + ((h.y - f.y) / ry) ** 2;
       if (q < 1 && q < bestD) { best = f; bestD = q; }
     }
@@ -475,7 +476,7 @@ export class Fishing2D {
     for (const f of this.fish) {
       if (f.x < -60 || f.x > W + 60) continue;
       const r = RARITY[f.sp.rarity];
-      const y = f.y - f.L * 0.38 - 26 + Math.sin(this.t * 3 + f.ph) * 4;
+      const y = f.y - f.L * f.asp * 0.5 - 22 + Math.sin(this.t * 3 + f.ph) * 4;
       text(c, r.name, f.x, y, f.sp.rarity >= 3 ? 33 : 22, r.color, 'center', true);
     }
   }
@@ -583,7 +584,7 @@ export class Fishing2D {
   drawReveal() {
     const c = this.ctx, cur = this.cur, T = this.timer, REV = 1.7;
     c.fillStyle = 'rgba(4,12,24,0.6)'; c.fillRect(0, 0, W, H);
-    const cx = W / 2, cy = 420, L = 420;
+    const cx = W / 2, cy = 420, L = fitLen(cur.sp, 460, 300);
     const r = RARITY[cur.sp.rarity];
     if (T < REV) {
       // 실루엣이 흔들리며 확률이 올라간다
@@ -623,7 +624,7 @@ export class Fishing2D {
     if (!rows.length) text(c, '이번엔 한 마리도 못 잡았어요…', W / 2, py + 150, 33, '#cfe3f5', 'center');
     rows.forEach((k, i) => {
       const y = py + 130 + i * 64, r = RARITY[k.sp.rarity], mut = k.mut >= 0 ? MUTATIONS[k.mut] : null;
-      drawFish(c, mutatedLook(k.sp, k.mut, this.t), px + 90, y, 90, 1, this.t);
+      drawFish(c, mutatedLook(k.sp, k.mut, this.t), px + 90, y, fitLen(k.sp, 100, 56), 1, this.t);
       text(c, k.sp.name, px + 160, y, 33, '#fff', 'left');
       text(c, r.name, px + 400, y, 22, r.color, 'left');
       if (mut) text(c, mut.name, px + 500, y, 22, mut.color, 'left');
