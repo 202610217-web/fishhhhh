@@ -5,9 +5,12 @@ export class Save {
   constructor() {
     try { this.data = JSON.parse(localStorage.getItem(KEY)); } catch { this.data = null; }
     if (!this.data || !this.data.fish) this.data = { fish: {}, total: 0 };
+    this.data.coins ||= 0;
   }
-  record(id, cm) {
+  record(id, cm, mut = -1, coins = 0) {
     const f = (this.data.fish[id] ||= { count: 0, best: 0 });
+    f.mut = Math.max(f.mut ?? -1, mut);
+    this.data.coins += coins;
     const isNew = f.count === 0;
     const isBest = !isNew && cm > f.best;
     f.count++;
@@ -18,5 +21,6 @@ export class Save {
   }
   get(id) { return this.data.fish[id]; }
   get total() { return this.data.total; }
+  get coins() { return this.data.coins; }
   get species() { return Object.keys(this.data.fish).length; }
 }

@@ -5,7 +5,10 @@ export const RARITY = [
   { name: '보통', color: '#5fd37a', weight: 28, stars: 2 },
   { name: '희귀', color: '#4ea1ff', weight: 10, stars: 3 },
   { name: '전설', color: '#ffbf2e', weight: 2, stars: 4 },
+  { name: '비밀', color: '#ff5fe0', weight: 0.6, stars: 5 },
 ];
+// 등급별 기본 코인
+export const RARITY_COINS = [10, 25, 80, 300, 1200];
 
 // depth: 0 = 수면 바로 아래, 1 = 바닥
 // power: 0~1, 끌어올릴 때 힘
@@ -61,7 +64,43 @@ export const FISH = [
     move: 'dive', shape: 'round', back: '#e0a11b', body: '#ffd24a', belly: '#fff3c4', fin: '#f2b632', pattern: 'shine',
     spots: ['dock', 'beach'], desc: '전설 속의 물고기. 실제로 본 사람은 거의 없다.',
   },
+  {
+    id: 'seadragon', name: '고대 해룡', rarity: 4, len: [150, 260], depth: [0.3, 0.8], power: 1.0, speed: 175,
+    move: 'straight', shape: 'slim', back: '#5b2a9e', body: '#9a5cf0', belly: '#f0d9ff', fin: '#ff7ad9', pattern: 'shine',
+    spots: ['dock', 'beach'], desc: '바다 깊은 곳에 산다는 비밀의 생물. 눈 깜짝할 새 지나간다.',
+  },
 ];
+
+// ---------- 행운 주사위 & 변이 ----------
+// 맞히면 주사위 4개(×1~×6)를 굴려 곱한 값이 행운 배수. 행운이 클수록 변이가 붙을 확률이 오른다.
+export const MUTATIONS = [
+  { id: 'giant', name: '거대', odds: 1000, mult: 2, color: '#9fe870', scale: 1.35 },
+  { id: 'gold', name: '황금', odds: 10000, mult: 5, color: '#ffd23f' },
+  { id: 'rainbow', name: '무지개', odds: 100000, mult: 20, color: '#ff7ad9' },
+  { id: 'divine', name: '신성', odds: 1000000, mult: 100, color: '#fff3a0' },
+];
+export const rollDice = () => Array.from({ length: 4 }, () => 1 + Math.floor(Math.random() * 6));
+/** 행운 배수로 변이를 뽑는다. 가장 높은 등급부터 (행운 / 확률) 로 시도. 없으면 -1 */
+export function rollMutation(luck) {
+  for (let k = MUTATIONS.length - 1; k >= 0; k--) if (Math.random() < luck / MUTATIONS[k].odds) return k;
+  return -1;
+}
+export function coinsFor(sp, cm, mut) {
+  const size = cm / ((sp.len[0] + sp.len[1]) / 2);
+  return Math.max(1, Math.round(RARITY_COINS[sp.rarity] * size * (mut >= 0 ? MUTATIONS[mut].mult : 1)));
+}
+/** 변이에 맞게 색을 바꾼 물고기 정보 (그리기용) */
+export function mutatedLook(sp, mut, t = 0) {
+  if (mut < 0) return sp;
+  const id = MUTATIONS[mut].id;
+  if (id === 'gold') return { ...sp, back: '#c98a10', body: '#ffd23f', belly: '#fff1b0', fin: '#f2b632', pattern: 'shine' };
+  if (id === 'rainbow') {
+    const h = (t * 120) % 360, hsl = (o, l) => `hsl(${(h + o) % 360},90%,${l}%)`;
+    return { ...sp, back: hsl(0, 45), body: hsl(60, 60), belly: hsl(120, 85), fin: hsl(200, 60), pattern: 'shine' };
+  }
+  if (id === 'divine') return { ...sp, back: '#e8d27a', body: '#fffbe6', belly: '#ffffff', fin: '#ffe680', pattern: 'shine' };
+  return sp;
+}
 
 export const FISH_BY_ID = Object.fromEntries(FISH.map((f) => [f.id, f]));
 

@@ -1,7 +1,7 @@
-// 게임 상태 머신: title → explore(3D) → aim → (전환) → fishing(2D) → result → (전환) → explore
+// 게임 상태 머신: title → explore(3D) → (던지기·전환) → fishing(2D 작살 사냥) → result → (전환) → explore
 import { World3D } from './world3d.js';
 import { Fishing2D, W as W2D, H as H2D } from './fishing2d.js';
-import { FISH, RARITY, drawFish, depthLabel } from './fish.js';
+import { FISH, RARITY, MUTATIONS, drawFish, depthLabel, mutatedLook } from './fish.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
 import { Save } from './save.js';
@@ -18,9 +18,8 @@ const save = new Save();
 const world = new World3D($('three'));
 const fishing = new Fishing2D($('fish2d'), sfx);
 
-let mode = 'loading'; // loading | title | explore | aim | busy | fishing | result | dex
+let mode = 'loading'; // loading | title | explore | busy | fishing | result | dex
 let prevMode = 'explore';
-const aim = { t: 0, power: 0 };
 const SPOT_NAMES = { dock: '부두', beach: '남쪽 해변' };
 
 const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
@@ -47,16 +46,14 @@ function toast(textHtml, color = '#fff', dur = 1.6) {
 }
 
 function updateHud() {
-  $('hud').innerHTML = `🐟 낚은 물고기 <b>${save.total}</b>마리 &nbsp;·&nbsp; 📖 도감 <b>${save.species}</b> / ${FISH.length}`;
+  $('hud').innerHTML = `🪙 <b>${save.coins.toLocaleString('ko-KR')}</b> &nbsp;·&nbsp; 🐟 잡은 물고기 <b>${save.total}</b>마리 &nbsp;·&nbsp; 📖 도감 <b>${save.species}</b> / ${FISH.length}`;
 }
 
 const TOUCH_HINTS = {
-  explore: '왼쪽 <b>조이스틱</b> 이동 (끝까지 밀면 달리기) · 화면 <b>드래그</b> 시점 · 노란 표시 근처에서 <b>🎣</b>',
-  aim: '<b>던지기</b> 버튼 또는 화면 탭 (노란 구간이면 희귀 어종 확률 ↑)',
+  explore: '왼쪽 <b>조이스틱</b> 이동 (끝까지 밀면 달리기) · 화면 <b>드래그</b> 시점 · 노란 표시 근처에서 <b>🔱</b> 작살 사냥',
 };
 const HINTS = {
-  explore: '<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>드래그 / ←→</b> 시점 · <b>휠</b> 줌 · <b>E</b> 낚시 · <b>B</b> 도감 · <b>M</b> 소리',
-  aim: '<b>Space</b> 던지기 (노란 구간이면 희귀 어종 확률 ↑) · <b>Esc</b> 취소',
+  explore: '<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>드래그 / ←→</b> 시점 · <b>휠</b> 줌 · <b>E</b> 작살 사냥 · <b>B</b> 도감 · <b>M</b> 소리',
 };
 function setMode(m) {
   mode = m;
@@ -64,19 +61,18 @@ function setMode(m) {
   show($('hint'), !!hints[m]);
   if (hints[m]) $('hint').innerHTML = hints[m];
   document.body.dataset.mode = m;
-  show($('hud'), ['explore', 'aim', 'dex'].includes(m));
-  show($('aim'), m === 'aim');
+  show($('hud'), ['explore', 'dex'].includes(m));
   if (m !== 'explore') show($('prompt'), false);
 }
 
-function fishCanvas(sp, w, h, caught) {
+function fishCanvas(sp, w, h, caught, mut = -1) {
   // 1/3 크기로 그린 뒤 CSS에서 계단식 확대 → 도트 물고기
   const cv = document.createElement('canvas');
   cv.width = Math.round(w / 3); cv.height = Math.round(h / 3);
   cv.style.width = `${w}px`;
   const c = cv.getContext('2d');
   c.scale(1 / 3, 1 / 3);
-  drawFish(c, sp, w / 2, h / 2, w * 0.78, 1, 0.3, caught ? {} : { silhouette: true, silColor: '#1b3a55' });
+  drawFish(c, mutatedLook(sp, mut), w / 2, h / 2, w * 0.78, 1, 0.3, caught ? {} : { silhouette: true, silColor: '#1b3a55' });
   return cv;
 }
 
@@ -88,12 +84,13 @@ function openDex() {
     const r = RARITY[sp.rarity];
     const card = document.createElement('div');
     card.className = 'card' + (rec ? '' : ' unknown');
+    if (!rec && sp.rarity >= 4) continue; // 비밀 어종은 잡기 전엔 도감에 안 보인다
     card.appendChild(fishCanvas(sp, 200, 100, !!rec));
     card.insertAdjacentHTML('beforeend', `
       <div class="name">${rec ? sp.name : '???'}</div>
       <div class="rar" style="color:${r.color}">${'★'.repeat(r.stars)} ${r.name}</div>
       <div class="info">수심: ${depthLabel(sp)} · 장소: ${sp.spots.map((s) => SPOT_NAMES[s]).join(', ')}</div>
-      <div class="info">${rec ? `잡은 수 ${rec.count} · 최고 ${rec.best.toFixed(1)}cm` : '아직 잡지 못했어요'}</div>
+      <div class="info">${rec ? `잡은 수 ${rec.count} · 최고 ${rec.best.toFixed(1)}cm${rec.mut >= 0 ? ` · 최고 변이 <b style="color:${MUTATIONS[rec.mut].color}">${MUTATIONS[rec.mut].name}</b>` : ''}` : '아직 잡지 못했어요'}</div>
       ${rec ? `<div class="desc">${sp.desc}</div>` : ''}`);
     grid.appendChild(card);
   }
@@ -111,10 +108,7 @@ function closeDex() {
 // ---------------- 흐름 ----------------
 async function startCast() {
   setMode('busy');
-  const p = aim.power;
-  let bonus = 0;
-  if (p >= 0.8 && p <= 0.88) { bonus = 2; toast('PERFECT!', '#ffd23f'); }
-  else if (p >= 0.7 && p <= 0.94) { bonus = 1; toast('GREAT!', '#7dff9a'); }
+  const p = 0.65;
   sfx.cast();
   await world.cast(p);
   sfx.splash();
@@ -129,7 +123,7 @@ async function startCast() {
   });
   sfx.plop();
   const spot = world.fishingSpot;
-  fishing.start({ spot: spot.id, spotName: spot.name, power: p, bonus, onEnd: onFishingEnd });
+  fishing.start({ spot: spot.id, spotName: spot.name, onEnd: onFishingEnd });
   show($('fish2d'), true);
   setMode('fishing');
   await tween(0.6, (k) => (fade.style.opacity = 1 - k));
@@ -138,22 +132,28 @@ async function startCast() {
 function onFishingEnd(res) {
   setMode('busy');
   if (res.ok) {
-    const rec = save.record(res.sp.id, res.cm);
+    const recs = res.catches.map((k) => save.record(k.sp.id, k.cm, k.mut, k.coins));
     updateHud();
-    showResult(res, rec);
+    showResult(res, recs);
   } else backTo3D();
 }
 
-function showResult(res, rec) {
-  const sp = res.sp, r = RARITY[sp.rarity];
+// 가장 값진 포획물을 크게, 나머지는 목록으로
+function showResult(res, recs) {
+  const best = res.catches.reduce((a, b) => (b.coins > a.coins ? b : a));
+  const sp = best.sp, r = RARITY[sp.rarity], mut = best.mut >= 0 ? MUTATIONS[best.mut] : null;
   const box = $('resultFish');
   box.innerHTML = '';
-  box.appendChild(fishCanvas(sp, 420, 200, true));
-  $('resultName').textContent = sp.name;
+  box.appendChild(fishCanvas(sp, 420, 200, true, best.mut));
+  $('resultName').innerHTML = (mut ? `<span style="color:${mut.color}">${mut.name}</span> ` : '') + sp.name;
   $('resultRar').innerHTML = `<span style="color:${r.color}">${'★'.repeat(r.stars)} ${r.name}</span>`;
-  $('resultSize').textContent = `${res.cm.toFixed(1)} cm`;
-  $('resultBadge').innerHTML = rec.isNew ? '<span class="badge new">도감 등록 NEW!</span>' : rec.isBest ? '<span class="badge best">최고 기록!</span>' : '';
-  $('resultDesc').textContent = sp.desc;
+  $('resultSize').textContent = `+${res.coins.toLocaleString('ko-KR')} 🪙`;
+  const nNew = recs.filter((x) => x.isNew).length;
+  $('resultBadge').innerHTML = nNew ? `<span class="badge new">도감 등록 NEW! ×${nNew}</span>` : recs.some((x) => x.isBest) ? '<span class="badge best">최고 기록!</span>' : '';
+  $('resultDesc').innerHTML = res.catches.map((k) => {
+    const m = k.mut >= 0 ? MUTATIONS[k.mut] : null;
+    return `${m ? `<b style="color:${m.color}">${m.name}</b> ` : ''}${k.sp.name} ${k.cm.toFixed(1)}cm · +${k.coins.toLocaleString('ko-KR')}`;
+  }).join('<br>');
   show($('result'), true);
   setTimeout(() => setMode('result'), 350);
 }
@@ -176,7 +176,9 @@ function mouse2D() {
   const r = $('fish2d').getBoundingClientRect();
   const s = Math.min(r.width / W2D, r.height / H2D);
   const ox = (r.width - W2D * s) / 2, oy = (r.height - H2D * s) / 2;
-  return { x: (input.mouse.x - r.left - ox) / s, y: (input.mouse.y - r.top - oy) / s, s };
+  const conv = (px, py) => ({ x: (px - r.left - ox) / s, y: (py - r.top - oy) / s });
+  const m = conv(input.mouse.x, input.mouse.y);
+  return { ...m, s, tap: input.tap && input.tapPos ? conv(input.tapPos.x, input.tapPos.y) : null };
 }
 
 // ---------------- 메인 루프 ----------------
@@ -194,20 +196,11 @@ function frame(now) {
     case 'explore': {
       const spot = world.nearSpot();
       show($('prompt'), !!spot);
-      if (spot) $('prompt').innerHTML = input.isTouch ? `🎣 &nbsp;탭해서 ${spot.name}에서 낚시하기` : `<b>E</b> &nbsp;${spot.name}에서 낚시하기`;
+      if (spot) $('prompt').innerHTML = input.isTouch ? `🔱 &nbsp;탭해서 ${spot.name}에서 작살 사냥` : `<b>E</b> &nbsp;${spot.name}에서 작살 사냥`;
       if (spot && input.wasPressed('KeyE')) {
         world.beginFishing(spot);
-        aim.t = 0;
-        setMode('aim');
+        startCast();
       } else if (input.wasPressed('KeyB', 'Tab')) openDex();
-      break;
-    }
-    case 'aim': {
-      aim.t += dt;
-      aim.power = 0.5 - 0.5 * Math.cos(aim.t * 2.6);
-      $('aimFill').style.width = `${aim.power * 100}%`;
-      if (input.wasPressed('Space') || input.mouse.clicked || input.tap) startCast();
-      else if (input.wasPressed('Escape')) { world.endFishing(); setMode('explore'); }
       break;
     }
     case 'dex':
@@ -225,13 +218,12 @@ function frame(now) {
   const phase = mode === 'fishing' ? fishing.phase : '';
   if (document.body.dataset.phase !== phase) {
     document.body.dataset.phase = phase;
-    $('btnAction').textContent = mode === 'aim' ? '던지기' : phase === 'fight' ? '감기' : '챔질';
+    $('btnAction').textContent = ['aim', 'shot', 'intro'].includes(phase) ? '발사' : '계속';
   }
-  if (mode === 'aim' && $('btnAction').textContent !== '던지기') $('btnAction').textContent = '던지기';
 
   const in2D = !$('fish2d').classList.contains('hidden');
   if (in2D) {
-    if (mode !== 'fishing') fishing.update(dt, { isDown: () => false, wasPressed: () => false, mouse: { clicked: false, down: false, moved: false } }, null);
+    if (mode !== 'fishing') fishing.update(dt, { isDown: () => false, wasPressed: () => false, mouse: { clicked: false, down: false, moved: false }, touch: null }, null);
     fishing.draw();
   } else {
     world.update(dt, input, mode);

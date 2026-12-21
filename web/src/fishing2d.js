@@ -1,23 +1,28 @@
-// 2D 낚시 모드: 블렌더에서 렌더한 물속 단면 레이어 3장 위에서 하는 낚시 미니게임.
-// 흐름: land(찌 착수) → wait(찌·바늘 조절, 물고기가 다가와 입질) → bite(챔질 타이밍) → fight(장력 유지) → landing / fail
-import { pickSpecies, drawFish, RARITY } from './fish.js';
+// 2D 작살 사냥 모드: 블렌더에서 렌더한 물속 단면 레이어 3장 위에서 하는 사냥 미니게임.
+// 흐름: intro("물고기를 쏘세요!") → aim(조준경으로 조준) → shot(작살 비행) → hit(폭발)
+//       → dice(행운 주사위 4개) → reveal(확률 카운트 + 변이 공개) → aim … 작살을 다 쓰면 summary
+import { pickSpecies, drawFish, RARITY, FISH, MUTATIONS, rollDice, rollMutation, coinsFor, mutatedLook } from './fish.js';
 import bg0 from '../../art/export/fishing2d_layer0_background.png';
 import bg1 from '../../art/export/fishing2d_layer1_midground.png';
 import bg2 from '../../art/export/fishing2d_layer2_foreground.png';
 
 export const W = 1920, H = 1080;
-const SURF = 266;                 // 수면 y (블렌더: z=0 → (2.75-0)*96)
+const SURF = 266;                 // 수면 y
 const DECK = 178;                 // 부두 윗면 y
-const PX_PER_M = 96;              // 블렌더 1m = 96px
 const DEPTH_TOP = SURF + 30, DEPTH_BOT = 950;
-const HOOK_MIN_X = 640, HOOK_MAX_X = 1840;
-// 해저 윤곽 (렌더 이미지에서 잰 값)
+const AIM_MIN_X = 520, AIM_MAX_X = W - 20;
 const FLOOR = [[0, 560], [540, 900], [700, 975], [1000, 990], [1200, 905], [1400, 935], [1600, 945], [1920, 960]];
-const safeZone = (p) => [0.25 + 0.08 * p, 0.8 - 0.1 * p]; // 장력 안전 구간 (힘센 물고기일수록 좁다)
+const LANES = [0.12, 0.36, 0.6, 0.84];  // 물고기가 다니는 수심 줄
+const AMMO = 6;                   // 한 번 잠수에 작살 수
+const RELOAD = 0.5;
+const HARPOON_SPEED = 2400;       // px/s
+const SCOPE_R = 150, SCOPE_ZOOM = 1.8;
+const MAX_FISH = 9;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const depthToY = (d) => DEPTH_TOP + d * (DEPTH_BOT - DEPTH_TOP);
+const fmt = (n) => Math.round(n).toLocaleString('ko-KR');
 export function floorY(x) {
   for (let i = 1; i < FLOOR.length; i++) {
     const [x1, y1] = FLOOR[i];
@@ -41,6 +46,12 @@ function quantize(ctx) {
   }
   ctx.putImageData(im, 0, 0);
 }
+/** 이 장소에서 이 어종이 나올 확률의 역수 (N분의 1) */
+function speciesOdds(spot, sp) {
+  const pool = FISH.filter((f) => f.spots.includes(spot));
+  const total = pool.reduce((a, f) => a + RARITY[f.rarity].weight, 0);
+  return total / RARITY[sp.rarity].weight;
+}
 
 export class Fishing2D {
   constructor(canvas, sfx) {
@@ -58,46 +69,57 @@ export class Fishing2D {
     this.motes = Array.from({ length: 50 }, () => ({ x: rand(0, W), y: rand(SURF + 10, H), r: rand(2.5, 4), s: rand(4, 14) }));
   }
 
-  /** opts: { spot, spotName, power, bonus, onEnd(result) } */
+  /** opts: { spot, spotName, onEnd({ ok, catches:[{sp, cm, mut, coins}], coins }) } */
   start(opts) {
     Object.assign(this, opts);
-    this.phase = 'land';
+    this.phase = 'intro';
     this.timer = 0;
-    const x = clamp(760 + opts.power * 900, HOOK_MIN_X + 60, HOOK_MAX_X - 80);
-    this.hook = { x, y: SURF, speed: 0 };
-    this.target = { x, y: depthToY(0.3) };
-    this.bobber = { x, y: -40, dip: 0 };
-    this.fish = Array.from({ length: 8 }, () => this.spawnFish(true));
-    this.engaged = null;
-    this.fight = null;
-    this.msg = null;
-    this.waves = [];
-    this.result = null;
+    this.ammo = AMMO;
+    this.reload = 0;
+    this.aimPos = { x: 1250, y: depthToY(0.4) };
     this.mouseActive = false;
-    this.snapped = false;
+    this.fish = Array.from({ length: 7 }, () => this.spawnFish(true));
+    this.spawnT = 1;
+    this.harpoon = null;
+    this.parts = [];
+    this.waves = [];
+    this.shake = 0;
+    this.flash = 0;
+    this.recoil = 0;
+    this.catches = [];
+    this.coins = 0;
+    this.cur = null;       // 지금 주사위/공개 중인 포획물
+    this.msg = null;
     this.ended = false;
+    this.sfx.splash();
   }
 
   spawnFish(initial) {
-    const sp = pickSpecies(this.spot, this.bonus);
+    const sp = pickSpecies(this.spot, 0);
     const cm = rand(sp.len[0], sp.len[1]);
-    const L = clamp(40 + cm * 1.5, 50, 190);
+    const L = clamp(40 + cm * 1.2, 50, 230);
     const dir = Math.random() < 0.5 ? 1 : -1;
-    const x = initial ? rand(200, W - 100) : dir > 0 ? -L : W + L;
-    let y = depthToY(rand(sp.depth[0], sp.depth[1]));
-    y = Math.min(y, floorY(x) - L * 0.3);
-    return { sp, cm, L, x, y, baseY: y, dir, speed: sp.speed * rand(0.7, 1.1), ph: rand(0, 7), state: 'swim', timer: rand(1, 3), cd: rand(0.5, 2.5) };
+    const x = initial ? rand(600, W - 100) : dir > 0 ? -L : W + L;
+    // 어종 수심 범위와 가장 가까운 줄에서 헤엄친다
+    const want = rand(sp.depth[0], sp.depth[1]);
+    const lane = LANES.reduce((b, l) => (Math.abs(l - want) < Math.abs(b - want) ? l : b), LANES[0]);
+    const y = depthToY(lane) + rand(-20, 20);
+    const speed = (70 + sp.speed * 1.1 + sp.rarity * 25) * rand(0.85, 1.15);
+    return { sp, cm, L, x, y, baseY: y, dir, speed, ph: rand(0, 7), timer: rand(1, 3), scare: 0 };
   }
 
-  say(text, color = '#fff', dur = 1.6) { this.msg = { text, color, t: 0, dur }; }
-  mouthOf(f) { return { x: f.x + f.dir * f.L * 0.48, y: f.y + 2 }; }
+  say(text, color = '#fff', dur = 1.4) { this.msg = { text, color, t: 0, dur }; }
 
   // ======================= UPDATE =======================
+  /** mouse: { x, y, s, tap } (2D 좌표). tap = 터치 탭 위치 */
   update(dt, input, mouse) {
     this.t += dt;
     const t = this.t;
     if (this.msg && (this.msg.t += dt) > this.msg.dur) this.msg = null;
-    const action = input.wasPressed('Space', 'Enter') || input.mouse.clicked;
+    const keyAct = input.wasPressed('Space', 'Enter');
+    const click = input.mouse.clicked;
+    const tap = mouse && mouse.tap;
+    const action = keyAct || click || !!tap;
 
     // 배경 입자
     for (const m of this.motes) { m.x -= m.s * dt; if (m.x < -5) m.x = W + 5; }
@@ -108,244 +130,229 @@ export class Fishing2D {
       if (b.y < SURF + 4) this.bubbles.splice(i, 1);
     }
     for (let i = this.waves.length - 1; i >= 0; i--) if ((this.waves[i].t += dt) > 1.2) this.waves.splice(i, 1);
-    this.bobber.dip *= Math.exp(-5 * dt);
+    for (let i = this.parts.length - 1; i >= 0; i--) {
+      const p = this.parts[i];
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.vx *= 1 - dt * 2;
+      if ((p.life -= dt) <= 0) this.parts.splice(i, 1);
+    }
+    this.shake = Math.max(0, this.shake - dt * 2.5);
+    this.flash = Math.max(0, this.flash - dt * 3);
+    this.recoil = Math.max(0, this.recoil - dt * 4);
+    this.reload = Math.max(0, this.reload - dt);
 
     this.updateFish(dt);
+    if (['intro', 'aim', 'shot'].includes(this.phase)) this.updateAim(dt, input, mouse);
 
     switch (this.phase) {
-      case 'land': {
-        this.timer += dt;
-        const u = Math.min(1, this.timer / 0.45);
-        this.bobber.y = -40 + (SURF + 40) * u * u;
-        this.hook.y = this.bobber.y;
-        if (u >= 1) {
-          this.phase = 'wait';
-          this.sfx.plop();
-          this.waves.push({ x: this.bobber.x, t: 0 });
-          this.say('천천히 움직여 물고기를 유인하세요', '#fff', 2.4);
+      case 'intro':
+        if ((this.timer += dt) > 1.3) { this.phase = 'aim'; }
+        break;
+      case 'aim':
+        if (input.wasPressed('Escape')) { this.toSummary(); break; }
+        if (tap) { this.aimPos.x = clamp(tap.x, AIM_MIN_X, AIM_MAX_X); this.aimPos.y = clamp(tap.y, SURF + 20, H - 30); }
+        if (action && this.reload <= 0 && this.ammo > 0) this.fire();
+        break;
+      case 'shot':
+        this.updateHarpoon(dt);
+        break;
+      case 'out':
+        if ((this.timer += dt) > 0.9) this.toSummary();
+        break;
+      case 'hit':
+        if ((this.timer += dt) > 0.75) this.startDice();
+        break;
+      case 'dice':
+        this.updateDice(dt, action);
+        break;
+      case 'reveal':
+        this.updateReveal(dt, action);
+        break;
+      case 'summary':
+        if ((this.timer += dt) > 0.6 && (action || input.wasPressed('Escape')) && !this.ended) {
+          this.ended = true;
+          this.phase = 'done';
+          this.onEnd({ ok: this.catches.length > 0, catches: this.catches, coins: this.coins });
         }
         break;
-      }
-      case 'wait':
-      case 'bite':
-        this.updateWait(dt, input, mouse, action);
-        break;
-      case 'fight':
-        this.updateFight(dt, input);
-        break;
-      case 'landing': {
-        this.timer += dt;
-        if (this.timer > 1.0 && !this.ended) { this.ended = true; this.onEnd(this.result); }
-        break;
-      }
-      case 'fail': {
-        this.timer += dt;
-        if (this.timer > 1.7 && !this.ended) { this.ended = true; this.onEnd(this.result); }
-        break;
-      }
     }
-    if (this.phase === 'wait' || this.phase === 'bite') this.bobber.y = SURF;
   }
 
-  updateWait(dt, input, mouse, action) {
-    const hk = this.hook;
-    if (input.wasPressed('Escape')) { this.end({ ok: false, reason: 'cancel' }); return; }
-
-    // 조작: 방향키/WASD 또는 마우스 위치
+  updateAim(dt, input, mouse) {
     let mx = 0, my = 0;
     if (input.isDown('ArrowLeft', 'KeyA')) mx -= 1;
     if (input.isDown('ArrowRight', 'KeyD')) mx += 1;
     if (input.isDown('ArrowUp', 'KeyW')) my -= 1;
     if (input.isDown('ArrowDown', 'KeyS')) my += 1;
+    const a = this.aimPos;
     if (mx || my) {
       this.mouseActive = false;
-      this.target.x += mx * 200 * dt;
-      this.target.y += my * 170 * dt;
+      a.x += mx * 700 * dt; a.y += my * 600 * dt;
     } else if (input.touch && (input.touch.dx || input.touch.dy) && mouse) {
-      // 터치: 화면을 드래그한 만큼 찌/바늘 목표가 움직인다 (절대 위치로 튀지 않게)
+      // 터치: 드래그한 만큼 조준점이 따라 움직인다
       this.mouseActive = false;
-      this.target.x += (input.touch.dx / mouse.s) * 1.3;
-      this.target.y += (input.touch.dy / mouse.s) * 1.3;
-    } else if (mouse && input.mouse.moved) {
-      this.mouseActive = true;
-    }
-    if (this.mouseActive && mouse) { this.target.x = mouse.x; this.target.y = mouse.y; }
-    this.target.x = clamp(this.target.x, HOOK_MIN_X, HOOK_MAX_X);
-    this.target.y = clamp(this.target.y, DEPTH_TOP, floorY(this.target.x) - 35);
-
-    if (this.phase === 'wait') {
-      const dx = this.target.x - hk.x, dy = this.target.y - hk.y, d = Math.hypot(dx, dy);
-      const step = Math.min(d, 300 * dt);
-      if (d > 0.01) { hk.x += (dx / d) * step; hk.y += (dy / d) * step; }
-      hk.speed = step / dt;
-      hk.y = Math.min(hk.y, floorY(hk.x) - 30);
-    } else hk.speed = 0;
-    this.bobber.x += (hk.x - this.bobber.x) * Math.min(1, dt * 6);
-
-    const f = this.engaged;
-    if (this.phase === 'wait' && action) {
-      if (f && f.state === 'nibble') { this.say('너무 빨랐어요! 찌가 쑥 들어갈 때까지 기다리세요', '#ffd36b'); this.flee(f); }
-      else this.say('아직 입질이 없어요', '#cfe8ff', 1);
-    }
-    if (this.phase === 'bite') {
-      this.biteT -= dt;
-      this.bobber.dip = 34;
-      if (action) this.startFight(f);
-      else if (this.biteT <= 0) {
-        this.say('미끼만 먹고 도망갔어요…', '#ffb0b0');
-        this.sfx.fail();
-        this.flee(f);
-        this.phase = 'wait';
-      }
-    }
+      a.x += (input.touch.dx / mouse.s) * 1.4;
+      a.y += (input.touch.dy / mouse.s) * 1.4;
+    } else if (mouse && input.mouse.moved) this.mouseActive = true;
+    if (this.mouseActive && mouse) { a.x = mouse.x; a.y = mouse.y; }
+    a.x = clamp(a.x, AIM_MIN_X, AIM_MAX_X);
+    a.y = clamp(a.y, SURF + 20, H - 30);
   }
 
   updateFish(dt) {
-    const t = this.t, hk = this.hook;
-    for (let i = 0; i < this.fish.length; i++) {
-      const f = this.fish[i];
-      f.cd -= dt;
-      if (f.state === 'swim' || f.state === 'flee') {
-        const sp = f.sp;
-        let v = f.speed * (f.state === 'flee' ? 2.4 : 1);
-        if (sp.move === 'zigzag' && f.state === 'swim' && (f.timer -= dt) < 0) { f.dir *= -1; f.timer = rand(1.2, 3); }
-        if (sp.move === 'hop') v *= (t + f.ph) % 1.4 < 0.35 ? 2.2 : 0.15;
-        if (sp.move === 'glide') v *= 0.6;
-        f.x += f.dir * v * dt;
-        const amp = sp.move === 'dive' ? 40 : sp.move === 'zigzag' ? 22 : sp.move === 'glide' || sp.move === 'hop' ? 2 : 10;
-        f.y = f.baseY + Math.sin(t * (sp.move === 'dive' ? 0.8 : 1.4) + f.ph) * amp;
-        f.y = clamp(f.y, SURF + 25, floorY(f.x) - f.L * 0.25);
-        if (f.x < -260 || f.x > W + 260) { this.fish[i] = this.spawnFish(false); continue; }
-
-        // 바늘을 발견하면 다가온다
-        if (f.state === 'swim' && this.phase === 'wait' && !this.engaged && f.cd <= 0) {
-          const m = this.mouthOf(f);
-          const d = Math.hypot(m.x - hk.x, m.y - hk.y);
-          if (d < 210 && Math.abs(f.y - hk.y) < 110 && hk.speed < 120 && Math.random() < dt * 1.2) {
-            f.state = 'curious';
-            this.engaged = f;
-          }
-        }
-      } else if (f.state === 'curious') {
-        if (Math.abs(hk.x - f.x) > f.L * 0.3) f.dir = hk.x > f.x ? 1 : -1;
-        const tx = hk.x - f.dir * f.L * 0.48, ty = hk.y - 2;
-        const dx = tx - f.x, dy = ty - f.y, d = Math.hypot(dx, dy);
-        const step = Math.min(d, Math.max(45, f.speed * 0.45) * dt);
-        if (d > 0.01) { f.x += (dx / d) * step; f.y += (dy / d) * step; }
-        if (hk.speed > 230) { this.say('물고기가 놀라 달아났어요. 천천히!', '#ffd36b'); this.flee(f); }
-        else if (d > 300) { f.state = 'swim'; f.baseY = f.y; f.cd = 3; this.engaged = null; }
-        else if (d < 6) { f.state = 'nibble'; f.nibbles = 1 + Math.floor(Math.random() * 3); f.timer = rand(0.5, 1.1); }
-      } else if (f.state === 'nibble' || f.state === 'bite') {
-        f.x = hk.x - f.dir * f.L * 0.48 + Math.sin(t * 25) * (f.state === 'bite' ? 4 : 1.5);
-        f.y = hk.y - 2;
-        if (f.state === 'nibble' && hk.speed > 60) { this.say('물고기가 경계해요', '#ffd36b', 1); this.flee(f); continue; }
-        if (f.state === 'nibble' && (f.timer -= dt) <= 0) {
-          f.nibbles--;
-          this.bobber.dip = 9;
-          this.sfx.nibble();
-          this.waves.push({ x: this.bobber.x, t: 0.5 });
-          if (f.nibbles <= 0) {
-            f.state = 'bite';
-            this.phase = 'bite';
-            this.biteT = 1.15 - f.sp.rarity * 0.12;
-            this.sfx.bite();
-            this.waves.push({ x: this.bobber.x, t: 0 });
-          } else f.timer = rand(0.6, 1.3);
-        }
-      }
+    const t = this.t;
+    const frozen = this.phase === 'dice' || this.phase === 'reveal';
+    const k = frozen ? 0.25 : 1; // 주사위/공개 중엔 물고기가 느려진다
+    for (let i = this.fish.length - 1; i >= 0; i--) {
+      const f = this.fish[i], sp = f.sp;
+      let v = f.speed * k * (f.scare > 0 ? 2.6 : 1);
+      f.scare -= dt;
+      if (sp.move === 'zigzag' && (f.timer -= dt) < 0) { f.dir *= -1; f.timer = rand(1.4, 3); }
+      if (sp.move === 'hop') v *= (t + f.ph) % 1.2 < 0.4 ? 2.0 : 0.3;
+      f.x += f.dir * v * dt;
+      const amp = sp.move === 'dive' ? 45 : sp.move === 'zigzag' ? 26 : sp.move === 'glide' || sp.move === 'hop' ? 4 : 12;
+      f.y = f.baseY + Math.sin(t * (sp.move === 'dive' ? 0.9 : 1.5) + f.ph) * amp;
+      f.y = clamp(f.y, SURF + 25, floorY(f.x) - f.L * 0.25);
+      if (f.x < -280 || f.x > W + 280) this.fish.splice(i, 1);
+    }
+    if ((this.spawnT -= dt) <= 0 && this.fish.length < MAX_FISH) {
+      this.fish.push(this.spawnFish(false));
+      this.spawnT = rand(0.4, 1.1);
     }
   }
 
-  flee(f) {
-    if (!f) return;
-    f.state = 'flee';
-    f.dir = f.x < this.hook.x ? -1 : 1;
-    f.baseY = f.y;
-    if (this.engaged === f) this.engaged = null;
+  muzzle() {
+    const px = 330, py = DECK - 88, a = Math.atan2(this.aimPos.y - py, this.aimPos.x - px);
+    const len = 118 - this.recoil * 20;
+    return { px, py, a, x: px + Math.cos(a) * len, y: py + Math.sin(a) * len };
   }
 
-  startFight(f) {
-    this.phase = 'fight';
-    this.sfx.splash();
-    this.say('걸렸다!', '#7dff9a', 1.0);
-    f.state = 'hooked';
-    this.fight = {
-      f, dist: 1, tension: 0.45, surge: false, nextSurge: rand(0.8, 1.8), surgeLeft: 0,
-      overT: 0, slackT: 0, time: 0, sx: f.x, sy: f.y, reelTick: 0, puff: 0, safe: safeZone(f.sp.power),
-    };
+  fire() {
+    const m = this.muzzle();
+    const tx = this.aimPos.x, ty = this.aimPos.y;
+    const d = Math.hypot(tx - m.x, ty - m.y);
+    this.harpoon = { sx: m.x, sy: m.y, x: m.x, y: m.y, tx, ty, a: m.a, dur: d / HARPOON_SPEED, t: 0, splashed: false };
+    this.ammo--;
+    this.recoil = 1;
+    this.shake = Math.max(this.shake, 0.25);
+    this.phase = 'shot';
+    this.sfx.shoot();
   }
 
-  updateFight(dt, input) {
-    const F = this.fight, f = F.f, p = f.sp.power, t = this.t;
-    F.time += dt;
-    if (!F.surge) {
-      if ((F.nextSurge -= dt) <= 0) { F.surge = true; F.surgeLeft = rand(0.6, 1.1) * (0.8 + p * 0.6); }
-    } else if ((F.surgeLeft -= dt) <= 0) {
-      F.surge = false;
-      F.nextSurge = rand(1.2, 2.8) * (1.3 - p * 0.5);
+  updateHarpoon(dt) {
+    const h = this.harpoon;
+    h.t += dt;
+    const u = Math.min(1, h.t / Math.max(0.05, h.dur));
+    h.x = h.sx + (h.tx - h.sx) * u;
+    h.y = h.sy + (h.ty - h.sy) * u;
+    if (!h.splashed && h.y > SURF) { h.splashed = true; this.waves.push({ x: h.x, t: 0 }); this.sfx.plop(); }
+    if (u < 1) return;
+
+    // 도착: 작살 끝 주변 타원 안에 있는 물고기 중 가장 가까운 것을 맞힌다
+    let best = null, bestD = 1e9;
+    for (const f of this.fish) {
+      const rx = f.L * 0.55 + 16, ry = f.L * 0.32 + 16;
+      const q = ((h.x - f.x) / rx) ** 2 + ((h.y - f.y) / ry) ** 2;
+      if (q < 1 && q < bestD) { best = f; bestD = q; }
     }
-    const reel = input.isDown('Space', 'Enter') || input.mouse.down;
-    const pull = p * (F.surge ? 1.2 : 0.3);
-    F.tension += ((reel ? 0.95 : -0.75) + pull * 0.6 - 0.15 + (Math.random() - 0.5) * 0.4 * p) * dt;
-    F.tension = clamp(F.tension, 0, 1);
-    const safe = F.tension > F.safe[0] && F.tension < F.safe[1];
-
-    // 줄이 팽팽한(초록) 동안 물고기가 끌려온다. 저항 중엔 덜 끌려오고 조금 도망간다
-    if (safe) F.dist -= 0.11 * (1.25 - 0.6 * p) * (0.6 + F.tension) * (F.surge ? 0.35 : 1) * dt;
-    else F.dist += 0.02 * dt;
-    if (F.surge) F.dist += 0.04 * p * dt;
-    F.dist = clamp(F.dist, 0, 1);
-    if (reel && (F.reelTick -= dt) <= 0) { F.reelTick = 0.07; this.sfx.reel(); }
-
-    F.overT = F.tension >= 0.995 ? F.overT + dt : Math.max(0, F.overT - dt * 0.5);
-    F.slackT = F.tension <= 0.005 ? F.slackT + dt : Math.max(0, F.slackT - dt);
-    F.puff += ((F.surge ? 1 : 0) - F.puff) * Math.min(1, dt * 4);
-
-    // 물고기 위치: 처음 물었던 곳 → 수면 가까이로 끌려온다
-    const k = 1 - F.dist;
-    const ax = F.sx + (720 - F.sx) * k, ay = F.sy + (SURF + 55 - F.sy) * k;
-    const amp = F.surge ? 2.2 : 1;
-    f.x = ax + Math.sin(t * 6.3) * 18 * amp;
-    f.y = clamp(ay + Math.cos(t * 4.1) * 10 * amp, SURF + 30, floorY(f.x) - 20);
-    f.dir = F.surge ? 1 : Math.sin(t * 1.7) > 0.6 ? 1 : -1;
-    const m = this.mouthOf(f);
-    this.hook.x = m.x; this.hook.y = m.y;
-    this.bobber.x += (m.x - this.bobber.x) * Math.min(1, dt * 5);
-    this.bobber.dip = 26 + Math.sin(t * 9) * 6;
-
-    if (F.overT > 0.6) {
-      this.sfx.snap();
-      this.say('줄이 끊어졌어요!', '#ff7b7b', 1.7);
-      this.snapped = true;
-      this.flee(f);
-      this.end({ ok: false, reason: 'snap' }, true);
-    } else if (F.slackT > 1.6) {
-      this.sfx.fail();
-      this.say('줄이 너무 느슨해서 바늘이 빠졌어요', '#ffb0b0', 1.7);
-      this.flee(f);
-      this.end({ ok: false, reason: 'loose' }, true);
-    } else if (F.time > 75) {
-      this.sfx.fail();
-      this.say('물고기가 지쳐서… 아니, 내가 지쳤다', '#ffb0b0', 1.7);
-      this.flee(f);
-      this.end({ ok: false, reason: 'timeout' }, true);
-    } else if (F.dist <= 0) {
-      this.sfx.splash();
-      this.sfx.success();
-      this.phase = 'landing';
-      this.timer = 0;
-      this.ended = false;
-      this.result = { ok: true, sp: f.sp, cm: Math.round(f.cm * 10) / 10 };
-      this.landFrom = { x: f.x, y: f.y };
-      this.waves.push({ x: f.x, t: 0 });
+    if (best) this.hit(best);
+    else {
+      this.sfx.miss();
+      this.say('빗나감!', '#ffb0b0', 0.9);
+      for (const f of this.fish) if (Math.hypot(f.x - h.x, f.y - h.y) < 260) { f.scare = 1.4; f.dir = f.x < h.x ? -1 : 1; }
+      this.harpoon = { ...h, miss: 0.5 };
+      this.afterShot();
     }
   }
 
-  end(result, delayed = false) {
-    this.result = result;
-    this.ended = false;
-    if (delayed) { this.phase = 'fail'; this.timer = 0; }
-    else { this.phase = 'done'; this.ended = true; this.onEnd(result); }
+  hit(f) {
+    this.fish.splice(this.fish.indexOf(f), 1);
+    this.harpoon = null;
+    this.sfx.boom();
+    this.shake = 1;
+    this.flash = 1;
+    const cols = ['#fff6c8', '#ffd23f', '#ff9f3f', '#ff5f3f', '#ffffff'];
+    for (let i = 0; i < 46; i++) {
+      const a = rand(0, Math.PI * 2), v = rand(120, 620);
+      this.parts.push({ x: f.x, y: f.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, life: rand(0.35, 0.8), s: rand(8, 20), c: cols[i % cols.length] });
+    }
+    for (const g of this.fish) if (Math.hypot(g.x - f.x, g.y - f.y) < 320) { g.scare = 1.2; g.dir = g.x < f.x ? -1 : 1; }
+    this.cur = { f, sp: f.sp, cm: Math.round(f.cm * 10) / 10, x: f.x, y: f.y };
+    this.phase = 'hit';
+    this.timer = 0;
+    this.say('명중!', '#ffdf3f', 0.9);
+  }
+
+  afterShot() {
+    this.reload = RELOAD;
+    if (this.ammo <= 0) { this.phase = 'out'; this.timer = 0; }
+    else this.phase = 'aim';
+  }
+
+  toSummary() {
+    this.phase = 'summary';
+    this.timer = 0;
+    this.harpoon = null;
+  }
+
+  // ---------- 행운 주사위 ----------
+  startDice() {
+    const c = this.cur;
+    c.dice = rollDice();
+    c.luck = c.dice.reduce((a, b) => a * b, 1);
+    c.mut = rollMutation(c.luck);
+    c.coins = coinsFor(c.sp, c.cm, c.mut);
+    if (c.mut >= 0 && MUTATIONS[c.mut].scale) c.cm = Math.round(c.cm * MUTATIONS[c.mut].scale * 10) / 10;
+    c.odds = speciesOdds(this.spot, c.sp) * (c.mut >= 0 ? MUTATIONS[c.mut].odds : 1);
+    c.faces = [1, 1, 1, 1];
+    c.landed = 0;
+    c.shown = 1;
+    c.roll = 0;
+    this.phase = 'dice';
+    this.timer = 0;
+  }
+
+  updateDice(dt, action) {
+    const c = this.cur;
+    this.timer += dt;
+    if (action && this.timer > 0.3) this.timer = Math.max(this.timer, 2.0); // 넘기기
+    const landAt = (i) => 0.55 + i * 0.4;
+    if ((c.roll -= dt) <= 0) {
+      c.roll = 0.06;
+      for (let i = c.landed; i < 4; i++) c.faces[i] = 1 + Math.floor(Math.random() * 6);
+    }
+    while (c.landed < 4 && this.timer >= landAt(c.landed)) {
+      c.faces[c.landed] = c.dice[c.landed];
+      this.sfx.dice(c.landed);
+      c.landed++;
+      this.shake = Math.max(this.shake, 0.18);
+    }
+    const target = c.dice.slice(0, c.landed).reduce((a, b) => a * b, 1);
+    c.shown += (target - c.shown) * Math.min(1, dt * 10);
+    if (this.timer > 2.6) { c.shown = c.luck; this.phase = 'reveal'; this.timer = 0; c.tick = 0; }
+  }
+
+  // ---------- 공개 ----------
+  updateReveal(dt, action) {
+    const c = this.cur;
+    const prev = this.timer;
+    this.timer += dt;
+    const REV = 1.7;
+    if (this.timer < REV) {
+      if (action && prev > 0.2) this.timer = REV;
+      if ((c.tick -= dt) <= 0) { c.tick = 0.07; this.sfx.tick(); }
+    }
+    if (prev < REV && this.timer >= REV) {
+      this.sfx.reveal();
+      if (c.mut >= 0 || c.sp.rarity >= 3) this.sfx.success();
+      this.flash = 0.8;
+      this.shake = c.mut >= 1 ? 0.6 : 0.2;
+    }
+    if (this.timer > REV + 0.6 && (action || this.timer > REV + 4.5)) {
+      this.catches.push({ sp: c.sp, cm: c.cm, mut: c.mut, coins: c.coins });
+      this.coins += c.coins;
+      this.cur = null;
+      this.afterShot();
+    }
   }
 
   // ======================= DRAW =======================
@@ -357,32 +364,32 @@ export class Fishing2D {
     c.imageSmoothingEnabled = true;
     c.clearRect(0, 0, W, H);
     this.drawLayer(this.layers[0], Math.sin(t * 0.15) * 8, 1.012);
-
-    // 떠다니는 부유물
     c.fillStyle = 'rgba(220,245,255,0.35)';
     for (const m of this.motes) { c.beginPath(); c.arc(m.x, m.y + Math.sin(t + m.x) * 4, m.r, 0, 7); c.fill(); }
-
-    // 물고기 (바닥 레이어 뒤)
-    const front = this.fight ? this.fight.f : this.engaged;
-    for (const f of this.fish) if (f !== front) this.drawFishEntity(f);
-
+    for (const f of this.fish) this.drawFishEntity(f);
     this.drawLayer(this.layers[1], 0, 1);
     this.drawFisher();
-    if (front) this.drawFishEntity(front);
-    this.drawLine();
+    this.drawHarpoon();
     this.drawSurfaceFx();
-
     this.drawLayer(this.layers[2], Math.sin(t * 0.35) * 14, 1.03);
     c.fillStyle = 'rgba(230,248,255,0.5)';
-    for (const b of this.bubbles) {
-      c.beginPath(); c.arc(b.x, b.y, b.r, 0, 7); c.fill();
-    }
-    this.drawLanding();
+    for (const b of this.bubbles) { c.beginPath(); c.arc(b.x, b.y, b.r, 0, 7); c.fill(); }
+    for (const p of this.parts) { c.fillStyle = p.c; c.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s); }
     quantize(c);
-    // 2) 화면 캔버스에 계단식 확대 + UI(도트 폰트)
+
+    // 2) 화면 캔버스에 계단식 확대 (+ 흔들림)
     const m = (this.ctx = this.main);
+    m.setTransform(1, 0, 0, 1, 0, 0);
     m.imageSmoothingEnabled = false;
+    m.fillStyle = '#06121f'; m.fillRect(0, 0, W, H);
+    const sk = this.shake * this.shake * 26;
+    m.save();
+    m.translate(snap(rand(-sk, sk)), snap(rand(-sk, sk)));
     m.drawImage(this.lo, 0, 0, W, H);
+    this.drawLabels();
+    if (['intro', 'aim', 'shot', 'out'].includes(this.phase)) this.drawScope();
+    m.restore();
+    if (this.flash > 0) { m.fillStyle = `rgba(255,250,220,${this.flash * 0.55})`; m.fillRect(0, 0, W, H); }
     this.drawUI();
   }
 
@@ -393,25 +400,15 @@ export class Fishing2D {
   }
 
   drawFishEntity(f) {
-    if (this.phase === 'landing' && this.fight && f === this.fight.f) return;
     const c = this.ctx;
     const depthK = clamp((f.y - SURF) / (H - SURF), 0, 1);
-    c.globalAlpha = 1 - depthK * 0.25;
-    const puff = this.fight && this.fight.f === f ? this.fight.puff : 0;
-    const wag = f.state === 'hooked' ? 2.2 : f.state === 'flee' ? 1.8 : 1;
-    drawFish(c, f.sp, f.x, f.y, f.L, f.dir, this.t + f.ph, { puff, wag });
+    c.globalAlpha = 1 - depthK * 0.2;
+    drawFish(c, f.sp, f.x, f.y, f.L, f.dir, this.t + f.ph, { wag: f.scare > 0 ? 2 : 1.2 });
     c.globalAlpha = 1;
-  }
-
-  rodTip() {
-    const F = this.fight;
-    const bend = F ? F.tension * 70 : this.phase === 'bite' ? 25 : 0;
-    return { x: 575 - bend * 0.5, y: 52 + bend, bend };
   }
 
   drawFisher() {
     const c = this.ctx, x = 300, y = DECK;
-    // 다리, 몸, 머리, 모자
     c.fillStyle = '#34495e';
     c.fillRect(x - 13, y - 48, 11, 48); c.fillRect(x + 3, y - 48, 11, 48);
     c.fillStyle = '#222'; c.fillRect(x - 16, y - 6, 15, 6); c.fillRect(x + 2, y - 6, 15, 6);
@@ -423,48 +420,42 @@ export class Fishing2D {
     c.fillStyle = '#2e6fb0';
     c.beginPath(); c.ellipse(x + 2, y - 134, 28, 6, 0, 0, 7); c.fill();
     roundRect(c, x - 12, y - 152, 28, 18, 6); c.fill();
-    // 팔 + 낚싯대
-    const tip = this.rodTip();
-    const hx = x + 40, hy = y - 82;
+    // 작살총: 어깨에서 조준점을 향한다
+    const mz = this.muzzle();
+    c.save();
+    c.translate(mz.px, mz.py);
+    c.rotate(mz.a);
+    c.translate(-this.recoil * 20, 0);
+    c.fillStyle = '#3b3b44'; c.fillRect(-30, -9, 120, 18);       // 총신
+    c.fillStyle = '#6b4a2a'; c.fillRect(-46, -6, 30, 14);         // 개머리
+    c.fillStyle = '#222'; c.fillRect(10, 8, 10, 16);               // 손잡이
+    c.fillStyle = '#c9d3dc'; c.fillRect(84, -4, 22, 8);            // 총구
+    if (this.reload <= 0 && this.phase !== 'shot' && this.ammo > 0) { // 장전된 작살
+      c.fillStyle = '#e9eef2'; c.fillRect(40, -3, 78, 6);
+      c.beginPath(); c.moveTo(118, -9); c.lineTo(136, 0); c.lineTo(118, 9); c.fill();
+    }
+    c.restore();
     c.strokeStyle = '#f4c430'; c.lineWidth = 11; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(x + 12, y - 94); c.lineTo(hx, hy); c.stroke();
-    c.strokeStyle = '#5a3a22'; c.lineWidth = 6;
-    c.beginPath(); c.moveTo(x + 18, y - 70);
-    c.quadraticCurveTo((hx + tip.x) / 2 + tip.bend * 0.3, (hy + tip.y) / 2 - 30 + tip.bend * 0.5, tip.x, tip.y);
-    c.stroke();
-    c.fillStyle = '#888'; c.beginPath(); c.arc(hx - 6, hy + 8, 8, 0, 7); c.fill();
+    c.beginPath(); c.moveTo(x + 12, y - 94); c.lineTo(mz.px + Math.cos(mz.a) * 22, mz.py + Math.sin(mz.a) * 22 + 6); c.stroke();
   }
 
-  drawLine() {
-    const c = this.ctx, tip = this.rodTip(), b = this.bobber, hk = this.hook;
-    if (this.snapped) return;
-    const by = b.y + b.dip * 0.4;
-    c.strokeStyle = 'rgba(255,255,255,0.95)';
-    c.lineWidth = 4;
-    c.beginPath();
-    c.moveTo(tip.x, tip.y);
-    const sag = this.fight ? 5 : 40;
-    c.quadraticCurveTo((tip.x + b.x) / 2, (tip.y + by) / 2 + sag, b.x, by);
-    c.stroke();
-    if (this.phase !== 'land') {
-      c.strokeStyle = 'rgba(255,255,255,0.55)';
-      c.beginPath(); c.moveTo(b.x, by); c.lineTo(hk.x, hk.y); c.stroke();
-      if (!this.fight) {
-        // 바늘 + 미끼
-        c.strokeStyle = '#ccd'; c.lineWidth = 4;
-        c.beginPath(); c.moveTo(hk.x, hk.y); c.lineTo(hk.x, hk.y + 12); c.arc(hk.x - 5, hk.y + 12, 5, 0, Math.PI); c.stroke();
-        c.fillStyle = '#e57a9a';
-        c.beginPath(); c.ellipse(hk.x - 5, hk.y + 16, 6, 3.5, Math.sin(this.t * 4) * 0.4, 0, 7); c.fill();
-      }
+  drawHarpoon() {
+    const h = this.harpoon;
+    if (!h) return;
+    const c = this.ctx;
+    if (h.miss !== undefined) {
+      h.miss -= 1 / 60;
+      if (h.miss <= 0) { this.harpoon = null; return; }
+      c.globalAlpha = clamp(h.miss * 2, 0, 1);
     }
-    // 찌
-    if (b.y > -30) {
-      c.save(); c.translate(b.x, by);
-      c.fillStyle = '#fff'; c.beginPath(); c.arc(0, 0, 11, 0, Math.PI); c.fill();
-      c.fillStyle = '#e8322c'; c.beginPath(); c.arc(0, 0, 11, Math.PI, 0); c.fill();
-      c.fillRect(-1.5, -26, 3, 16);
-      c.restore();
-    }
+    const mz = this.muzzle();
+    c.strokeStyle = 'rgba(255,255,255,0.8)'; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(mz.x, mz.y); c.lineTo(h.x, h.y); c.stroke();
+    c.save(); c.translate(h.x, h.y); c.rotate(h.a);
+    c.fillStyle = '#e9eef2'; c.fillRect(-70, -3, 70, 6);
+    c.beginPath(); c.moveTo(0, -10); c.lineTo(22, 0); c.lineTo(0, 10); c.fill();
+    c.restore();
+    c.globalAlpha = 1;
   }
 
   drawSurfaceFx() {
@@ -477,90 +468,169 @@ export class Fishing2D {
     }
   }
 
-  drawLanding() {
-    if (this.phase !== 'landing' || !this.result) return;
-    const c = this.ctx, u = Math.min(1, this.timer / 0.8), f = this.fight.f;
-    const x = this.landFrom.x + (380 - this.landFrom.x) * u;
-    const y = this.landFrom.y + (90 - this.landFrom.y) * u - Math.sin(Math.PI * u) * 220;
-    drawFish(c, f.sp, x, y, f.L, -1, this.t, { angle: Math.sin(this.t * 20) * 0.3, wag: 2 });
-    if (u < 0.3) {
-      c.fillStyle = 'rgba(255,255,255,0.8)';
-      for (let i = 0; i < 10; i++) { const a = i * 0.6; c.beginPath(); c.arc(this.landFrom.x + Math.cos(a) * 40 * u * 4, SURF - Math.abs(Math.sin(a)) * 60 * u * 4, 4, 0, 7); c.fill(); }
+  // 물고기 머리 위 등급 표시 (영상처럼 둥둥 떠다니는 이름표)
+  drawLabels() {
+    if (this.phase === 'summary') return;
+    const c = this.ctx;
+    for (const f of this.fish) {
+      if (f.x < -60 || f.x > W + 60) continue;
+      const r = RARITY[f.sp.rarity];
+      const y = f.y - f.L * 0.38 - 26 + Math.sin(this.t * 3 + f.ph) * 4;
+      text(c, r.name, f.x, y, f.sp.rarity >= 3 ? 33 : 22, r.color, 'center', true);
+    }
+  }
+
+  // 조준경: 확대한 원 + 십자선, 바깥은 어둡게
+  drawScope() {
+    const c = this.ctx, a = this.aimPos, R = SCOPE_R;
+    c.save();
+    c.beginPath(); c.rect(0, 0, W, H); c.arc(a.x, a.y, R + 8, 0, Math.PI * 2, true);
+    c.fillStyle = 'rgba(4,12,24,0.38)'; c.fill('evenodd');
+    c.restore();
+    c.save();
+    c.beginPath(); c.arc(a.x, a.y, R, 0, Math.PI * 2); c.clip();
+    const sw = (2 * R) / SCOPE_ZOOM;
+    c.drawImage(this.lo, (a.x - sw / 2) / PX, (a.y - sw / 2) / PX, sw / PX, sw / PX, a.x - R, a.y - R, 2 * R, 2 * R);
+    c.restore();
+    const ready = this.reload <= 0 && this.phase === 'aim' && this.ammo > 0;
+    const col = ready ? '#ff4a4a' : '#ffffff';
+    c.fillStyle = '#0a1a2c';
+    c.lineWidth = 12; c.strokeStyle = '#0a1a2c';
+    c.beginPath(); c.arc(a.x, a.y, R + 4, 0, Math.PI * 2); c.stroke();
+    c.lineWidth = 4; c.strokeStyle = '#dff1ff';
+    c.beginPath(); c.arc(a.x, a.y, R - 2, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = col;
+    const g = 14;
+    c.fillRect(snap(a.x - R + 10), snap(a.y) - 2, R - 10 - g, 4);
+    c.fillRect(snap(a.x + g), snap(a.y) - 2, R - 10 - g, 4);
+    c.fillRect(snap(a.x) - 2, snap(a.y - R + 10), 4, R - 10 - g);
+    c.fillRect(snap(a.x) - 2, snap(a.y + g), 4, R - 10 - g);
+    c.fillRect(snap(a.x) - 4, snap(a.y) - 4, 8, 8);
+    // 장전 게이지
+    if (this.reload > 0) {
+      c.fillStyle = '#0a1a2c'; c.fillRect(a.x - 50, a.y + R + 16, 100, 12);
+      c.fillStyle = '#ffd23f'; c.fillRect(a.x - 48, a.y + R + 18, 96 * (1 - this.reload / RELOAD), 8);
     }
   }
 
   drawUI() {
     const c = this.ctx, t = this.t;
     c.textBaseline = 'middle';
-    // 왼쪽 위: 장소 / 수심
-    // 왼쪽 아래 (위쪽의 낚시꾼을 가리지 않게)
-    const py = H - 200;
-    panel(c, 24, py, 300, 96);
+    // 왼쪽 아래: 장소 / 작살 / 코인
+    const py = H - 210;
+    panel(c, 24, py, 330, 140);
     text(c, `📍 ${this.spotName}`, 48, py + 32, 33, '#fff', 'left');
-    const depthM = Math.max(0, (this.hook.y - SURF) / PX_PER_M);
-    text(c, `수심 ${depthM.toFixed(1)} m`, 48, py + 70, 22, '#9fd8ff', 'left');
-
-    if (this.phase === 'bite') {
-      const s = 1 + Math.sin(t * 30) * 0.08;
-      c.save(); c.translate(this.bobber.x, SURF - 90); c.scale(s, s);
-      text(c, '!', 0, 0, 110, '#ffdf3f', 'center', true);
-      c.restore();
-      text(c, this.touchMode ? '지금! 챔질 버튼!' : '지금! SPACE / 클릭', this.bobber.x, SURF - 170, 36, '#fff', 'center', true);
+    text(c, '작살', 48, py + 76, 22, '#9fd8ff', 'left');
+    for (let i = 0; i < AMMO; i++) {
+      c.fillStyle = i < this.ammo ? '#e9eef2' : '#2a4a66';
+      c.fillRect(snap(118 + i * 36), snap(py + 70), 28, 12);
     }
+    text(c, `🪙 ${fmt(this.coins)}   🐟 ${this.catches.length}`, 48, py + 112, 22, '#ffd23f', 'left');
 
-    if (this.phase === 'fight' && this.fight) this.drawFightUI();
+    if (this.phase === 'intro') {
+      const k = Math.min(1, this.timer * 4);
+      c.globalAlpha = Math.min(1, (1.3 - this.timer) * 4);
+      panel(c, W / 2 - 360, 150, 720, 120);
+      text(c, '물고기를 쏘세요!', W / 2, 210, 66 * (0.7 + 0.3 * k), '#ffdf3f', 'center', true);
+      c.globalAlpha = 1;
+    }
 
     // 아래 도움말
     const hints = this.touchMode ? {
-      wait: '화면을 드래그해 찌·수심 조절 · 찌가 쑥 들어가면 [챔질] 버튼',
-      bite: '[챔질] 버튼을 눌러요!',
-      fight: '[감기] 버튼을 꾹 누르면 릴 감기 · 장력을 초록 구간에 유지하세요',
+      aim: '쏘고 싶은 곳을 탭하거나 · 드래그로 조준 후 [발사] · 움직이는 물고기는 앞쪽을 노려요',
+      reveal: '화면을 탭하면 계속',
+      summary: '화면을 탭하면 섬으로 돌아가요',
     } : {
-      wait: '←→ 찌 위치 · ↑↓ 수심 (마우스도 가능) · 입질이 오면 SPACE · Esc 돌아가기',
-      bite: 'SPACE 또는 클릭으로 챔질!',
-      fight: 'SPACE / 마우스를 누르고 있으면 릴 감기 · 장력을 초록 구간에 유지하세요',
+      aim: '마우스 / ←→↑↓ 조준 · 클릭 / SPACE 발사 · 물고기 앞쪽을 노리세요 · Esc 그만하기',
+      reveal: 'SPACE / 클릭으로 계속',
+      summary: 'SPACE / 클릭으로 섬으로 돌아가기',
     };
-    if (hints[this.phase]) {
-      panel(c, W / 2 - 560, H - 74, 1120, 52);
-      text(c, hints[this.phase], W / 2, H - 48, 24, '#e8f4ff', 'center');
+    if (hints[this.phase] && !(this.phase === 'reveal' && this.timer < 2.3)) {
+      panel(c, W / 2 - 600, H - 74, 1200, 52);
+      text(c, hints[this.phase], W / 2, H - 48, 22, '#e8f4ff', 'center');
     }
+
+    if (this.phase === 'dice') this.drawDice();
+    if (this.phase === 'reveal') this.drawReveal();
+    if (this.phase === 'summary') this.drawSummary();
 
     if (this.msg) {
       const a = Math.min(1, (this.msg.dur - this.msg.t) * 3, this.msg.t * 6);
       c.globalAlpha = Math.max(0, a);
-      text(c, this.msg.text, W / 2, 330, 44, this.msg.color, 'center', true);
+      const s = 1 + Math.max(0, 0.25 - this.msg.t) * 2;
+      text(c, this.msg.text, W / 2, 330, 55 * s, this.msg.color, 'center', true);
       c.globalAlpha = 1;
     }
   }
 
-  drawFightUI() {
-    const c = this.ctx, F = this.fight, SAFE = F.safe;
-    // 장력 게이지 (오른쪽 세로)
-    const gx = this.touchMode ? 64 : 1800, gy = 200, gw = 54, gh = 600; // 터치 모드에선 오른쪽 버튼과 겹치지 않게 왼쪽
-    panel(c, gx - 26, gy - 70, gw + 52, gh + 120);
-    text(c, '장력', gx + gw / 2, gy - 38, 26, '#fff', 'center');
-    c.fillStyle = '#2a4a66'; c.fillRect(gx, gy, gw, gh);
-    const zy = (v) => gy + gh * (1 - v);
-    c.fillStyle = '#3fbf66'; c.fillRect(gx, zy(SAFE[1]), gw, zy(SAFE[0]) - zy(SAFE[1]));
-    c.fillStyle = '#e14b4b'; c.fillRect(gx, gy, gw, zy(SAFE[1]) - gy);
-    c.fillStyle = '#5b86b5'; c.fillRect(gx, zy(SAFE[0]), gw, gy + gh - zy(SAFE[0]));
-    const my = zy(F.tension);
-    const danger = F.tension >= SAFE[1] || F.tension <= SAFE[0];
-    c.fillStyle = danger && Math.sin(this.t * 30) > 0 ? '#ffef7a' : '#fff';
-    c.fillRect(gx - 10, my - 5, gw + 20, 10);
-    text(c, '끊김', gx + gw / 2, gy + 20, 18, '#fff', 'center');
-    text(c, '느슨', gx + gw / 2, gy + gh - 20, 18, '#fff', 'center');
+  drawDice() {
+    const c = this.ctx, cur = this.cur;
+    c.fillStyle = 'rgba(4,12,24,0.45)'; c.fillRect(0, 0, W, H);
+    text(c, '행운 주사위!', W / 2, 250, 44, '#fff', 'center', true);
+    const size = 150, gap = 40, x0 = W / 2 - (4 * size + 3 * gap) / 2, y0 = 330;
+    for (let i = 0; i < 4; i++) {
+      const landed = i < cur.landed;
+      const jig = landed ? 0 : Math.sin(this.t * 40 + i) * 10;
+      const x = x0 + i * (size + gap), y = y0 + jig;
+      panelColor(c, x, y, size, size, landed ? '#fff6c8' : '#8fb0c8', landed ? '#fff' : '#d9e6ef');
+      text(c, `×${cur.faces[i]}`, x + size / 2, y + size / 2 + 4, 66, landed && cur.faces[i] >= 5 ? '#e0441f' : '#1a2a3a', 'center');
+    }
+    const luck = Math.round(cur.shown);
+    const big = luck >= 100;
+    text(c, `LUCK ×${fmt(luck)}`, W / 2, 600, big ? 99 : 77, big ? '#ff5fe0' : '#ffdf3f', 'center', true);
+  }
 
-    // 거리 진행 바 (위쪽)
-    const bx = W / 2 - 380, by = 40, bw = 760, bh = 26;
-    panel(c, bx - 20, by - 18, bw + 40, bh + 60);
-    c.fillStyle = '#1d3954'; c.fillRect(bx, by, bw, bh);
-    c.fillStyle = '#ffd23f'; c.fillRect(bx, by, bw * (1 - F.dist), bh);
-    text(c, `${F.f.sp.name}?  거리 ${(F.dist * 100).toFixed(0)}%`, W / 2, by + bh + 20, 22, '#fff', 'center');
-    drawFish(c, F.f.sp, bx + bw * (1 - F.dist), by + bh / 2, 46, -1, this.t, { silhouette: true, silColor: '#0b1e2e', wag: 2 });
-    if (F.surge) text(c, '물고기가 저항한다!', W / 2, 160, 32, '#ff9f6b', 'center', true);
-    const r = RARITY[F.f.sp.rarity];
-    if (F.f.sp.rarity >= 2) text(c, `★ ${r.name} 어종의 기척 ★`, W / 2, 200, 24, r.color, 'center', true);
+  drawReveal() {
+    const c = this.ctx, cur = this.cur, T = this.timer, REV = 1.7;
+    c.fillStyle = 'rgba(4,12,24,0.6)'; c.fillRect(0, 0, W, H);
+    const cx = W / 2, cy = 420, L = 420;
+    const r = RARITY[cur.sp.rarity];
+    if (T < REV) {
+      // 실루엣이 흔들리며 확률이 올라간다
+      const k = Math.min(1, T / (REV - 0.15));
+      const n = Math.max(2, Math.pow(cur.odds, k * k));
+      const sh = (k * 10) * Math.sin(T * 60);
+      drawFish(c, cur.sp, cx + sh, cy, L, 1, this.t, { silhouette: true, silColor: '#0b1e2e', wag: 2 });
+      text(c, '?', cx, cy, 99, '#dff1ff', 'center', true);
+      text(c, `${fmt(n)}분의 1`, cx, cy + 190, 77, n > 1000 ? '#ff5fe0' : '#fff', 'center', true);
+      text(c, `LUCK ×${fmt(cur.luck)}`, cx, 180, 44, '#ffdf3f', 'center', true);
+      return;
+    }
+    const mut = cur.mut >= 0 ? MUTATIONS[cur.mut] : null;
+    const u = Math.min(1, (T - REV) / 0.25);
+    // 뒤에서 퍼지는 빛줄기
+    c.save(); c.translate(cx, cy); c.rotate(this.t * 0.4);
+    c.fillStyle = mut ? mut.color : r.color; c.globalAlpha = 0.18;
+    for (let i = 0; i < 12; i++) { c.rotate(Math.PI / 6); c.fillRect(0, -26, 700, 52); }
+    c.restore(); c.globalAlpha = 1;
+    drawFish(c, mutatedLook(cur.sp, cur.mut, this.t), cx, cy, L * (0.6 + 0.4 * u), 1, this.t, { wag: 1.5 });
+    if (mut) text(c, `✦ ${mut.name} ✦`, cx, 170, 66, mut.color, 'center', true);
+    text(c, `${'★'.repeat(r.stars)} ${r.name}`, cx, mut ? 236 : 190, 33, r.color, 'center', true);
+    text(c, cur.sp.name, cx, cy + 170, 66, '#fff', 'center', true);
+    text(c, `${cur.cm.toFixed(1)} cm · ${fmt(cur.odds)}분의 1`, cx, cy + 236, 33, '#9fd8ff', 'center', true);
+    const coinK = Math.min(1, (T - REV) / 0.8);
+    text(c, `+${fmt(cur.coins * coinK)} 🪙`, cx, cy + 306, 55, '#ffd23f', 'center', true);
+  }
+
+  drawSummary() {
+    const c = this.ctx;
+    c.fillStyle = 'rgba(4,12,24,0.6)'; c.fillRect(0, 0, W, H);
+    const rows = this.catches;
+    const ph = 220 + Math.max(1, rows.length) * 64;
+    const px = W / 2 - 520, py = Math.max(60, H / 2 - ph / 2 - 30);
+    panel(c, px, py, 1040, ph);
+    text(c, '사냥 끝!', W / 2, py + 56, 55, '#ffdf3f', 'center', true);
+    if (!rows.length) text(c, '이번엔 한 마리도 못 잡았어요…', W / 2, py + 150, 33, '#cfe3f5', 'center');
+    rows.forEach((k, i) => {
+      const y = py + 130 + i * 64, r = RARITY[k.sp.rarity], mut = k.mut >= 0 ? MUTATIONS[k.mut] : null;
+      drawFish(c, mutatedLook(k.sp, k.mut, this.t), px + 90, y, 90, 1, this.t);
+      text(c, k.sp.name, px + 160, y, 33, '#fff', 'left');
+      text(c, r.name, px + 400, y, 22, r.color, 'left');
+      if (mut) text(c, mut.name, px + 500, y, 22, mut.color, 'left');
+      text(c, `${k.cm.toFixed(1)}cm`, px + 640, y, 22, '#9fd8ff', 'left');
+      text(c, `+${fmt(k.coins)} 🪙`, px + 1000, y, 33, '#ffd23f', 'right');
+    });
+    text(c, `합계 ${fmt(this.coins)} 🪙`, W / 2, py + ph - 44, 44, '#ffd23f', 'center', true);
   }
 }
 
@@ -574,12 +644,13 @@ function roundRect(c, x, y, w, h, r) {
   c.closePath();
 }
 // 도트 패널: 모서리가 계단처럼 깎인 사각형 + 밝은 테두리
-function panel(c, x, y, w, h) {
+function panel(c, x, y, w, h) { panelColor(c, x, y, w, h, 'rgba(10,32,58,0.92)', '#dff1ff'); }
+function panelColor(c, x, y, w, h, fill, border) {
   x = snap(x); y = snap(y); w = snap(w); h = snap(h);
   const b = 4;
-  c.fillStyle = '#dff1ff';
+  c.fillStyle = border;
   c.fillRect(x + b, y, w - 2 * b, h); c.fillRect(x, y + b, w, h - 2 * b);
-  c.fillStyle = 'rgba(10,32,58,0.92)';
+  c.fillStyle = fill;
   c.fillRect(x + 2 * b, y + b, w - 4 * b, h - 2 * b); c.fillRect(x + b, y + 2 * b, w - 2 * b, h - 4 * b);
 }
 const FONT = 'Galmuri,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","WenQuanYi Zen Hei",sans-serif';
@@ -587,6 +658,7 @@ function text(c, s, x, y, size, color, align = 'left', stroke = false) {
   size = Math.max(22, Math.round(size / 11) * 11); // 도트 폰트는 11px 배수에서 선명하다
   c.font = `bold ${size}px ${FONT}`;
   c.textAlign = align;
+  c.textBaseline = 'middle';
   if (stroke) { c.lineWidth = Math.round(size / 11) * 2; c.lineJoin = 'miter'; c.strokeStyle = '#08182a'; c.strokeText(s, x, y); }
   c.fillStyle = color;
   c.fillText(s, x, y);

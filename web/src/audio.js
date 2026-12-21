@@ -43,5 +43,10 @@ export class Sfx {
   snap() { this.noise(0.2, 0.4, 4000); this.tone(220, 0.35, 'sawtooth', 0.12, -160); }
   fail() { [392, 330, 262].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.12, 0, i * 0.13)); }
   success() { [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.14, 0, i * 0.09)); }
+  shoot() { this.noise(0.18, 0.3, 3000); this.tone(180, 0.18, 'square', 0.1, -90); }
+  boom() { this.noise(0.6, 0.5, 700); this.tone(110, 0.45, 'sawtooth', 0.14, -70); }
+  dice(i = 0) { this.tone(700 + i * 180, 0.09, 'square', 0.08); this.noise(0.05, 0.15, 3000); }
+  reveal() { [523, 784, 1046, 1568].forEach((f, i) => this.tone(f, 0.3, 'square', 0.08, 0, i * 0.07)); }
+  miss() { this.tone(300, 0.2, 'triangle', 0.1, -150); }
   select() { this.tone(660, 0.06, 'triangle', 0.08); }
 }

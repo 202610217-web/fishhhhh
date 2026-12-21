@@ -52,7 +52,7 @@ export class Input {
     const endDrag = (e) => {
       const d = this.drag;
       if (d && e.pointerId === d.id) {
-        if (e.type === 'pointerup' && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12 && performance.now() - d.t < 350) this.tap = true;
+        if (e.type === 'pointerup' && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12 && performance.now() - d.t < 350) { this.tap = true; this.tapPos = { x: e.clientX, y: e.clientY }; }
         this.drag = null;
       }
       if (e.pointerType === 'mouse') this.mouse.down = false;
