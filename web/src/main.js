@@ -45,14 +45,20 @@ function updateHud() {
   $('hud').innerHTML = `🐟 낚은 물고기 <b>${save.total}</b>마리 &nbsp;·&nbsp; 📖 도감 <b>${save.species}</b> / ${FISH.length}`;
 }
 
+const TOUCH_HINTS = {
+  explore: '왼쪽 <b>조이스틱</b> 이동 (끝까지 밀면 달리기) · 화면 <b>드래그</b> 시점 · 노란 표시 근처에서 <b>🎣</b>',
+  aim: '<b>던지기</b> 버튼 또는 화면 탭 (노란 구간이면 희귀 어종 확률 ↑)',
+};
 const HINTS = {
   explore: '<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>드래그 / ←→</b> 시점 · <b>휠</b> 줌 · <b>E</b> 낚시 · <b>B</b> 도감 · <b>M</b> 소리',
   aim: '<b>Space</b> 던지기 (노란 구간이면 희귀 어종 확률 ↑) · <b>Esc</b> 취소',
 };
 function setMode(m) {
   mode = m;
-  show($('hint'), !!HINTS[m]);
-  if (HINTS[m]) $('hint').innerHTML = HINTS[m];
+  const hints = input.isTouch ? TOUCH_HINTS : HINTS;
+  show($('hint'), !!hints[m]);
+  if (hints[m]) $('hint').innerHTML = hints[m];
+  document.body.dataset.mode = m;
   show($('hud'), ['explore', 'aim', 'dex'].includes(m));
   show($('aim'), m === 'aim');
   if (m !== 'explore') show($('prompt'), false);
@@ -163,7 +169,7 @@ function mouse2D() {
   const r = $('fish2d').getBoundingClientRect();
   const s = Math.min(r.width / W2D, r.height / H2D);
   const ox = (r.width - W2D * s) / 2, oy = (r.height - H2D * s) / 2;
-  return { x: (input.mouse.x - r.left - ox) / s, y: (input.mouse.y - r.top - oy) / s };
+  return { x: (input.mouse.x - r.left - ox) / s, y: (input.mouse.y - r.top - oy) / s, s };
 }
 
 // ---------------- 메인 루프 ----------------
@@ -181,7 +187,7 @@ function frame(now) {
     case 'explore': {
       const spot = world.nearSpot();
       show($('prompt'), !!spot);
-      if (spot) $('prompt').innerHTML = `<b>E</b> &nbsp;${spot.name}에서 낚시하기`;
+      if (spot) $('prompt').innerHTML = input.isTouch ? `🎣 &nbsp;탭해서 ${spot.name}에서 낚시하기` : `<b>E</b> &nbsp;${spot.name}에서 낚시하기`;
       if (spot && input.wasPressed('KeyE')) {
         world.beginFishing(spot);
         aim.t = 0;
@@ -193,7 +199,7 @@ function frame(now) {
       aim.t += dt;
       aim.power = 0.5 - 0.5 * Math.cos(aim.t * 2.6);
       $('aimFill').style.width = `${aim.power * 100}%`;
-      if (input.wasPressed('Space') || input.mouse.clicked) startCast();
+      if (input.wasPressed('Space') || input.mouse.clicked || input.tap) startCast();
       else if (input.wasPressed('Escape')) { world.endFishing(); setMode('explore'); }
       break;
     }
@@ -201,12 +207,20 @@ function frame(now) {
       if (input.wasPressed('KeyB', 'Tab', 'Escape')) closeDex();
       break;
     case 'result':
-      if (input.wasPressed('Space', 'Enter', 'Escape') || input.mouse.clicked) { sfx.select(); backTo3D(); }
+      if (input.wasPressed('Space', 'Enter', 'Escape') || input.mouse.clicked || input.tap) { sfx.select(); backTo3D(); }
       break;
     case 'fishing':
       fishing.update(dt, input, mouse2D());
       break;
   }
+
+  // 터치 버튼 표시용: 2D 낚시 단계와 액션 버튼 글자
+  const phase = mode === 'fishing' ? fishing.phase : '';
+  if (document.body.dataset.phase !== phase) {
+    document.body.dataset.phase = phase;
+    $('btnAction').textContent = mode === 'aim' ? '던지기' : phase === 'fight' ? '감기' : '챔질';
+  }
+  if (mode === 'aim' && $('btnAction').textContent !== '던지기') $('btnAction').textContent = '던지기';
 
   const in2D = !$('fish2d').classList.contains('hidden');
   if (in2D) {
@@ -219,6 +233,19 @@ function frame(now) {
   input.endFrame();
   requestAnimationFrame(frame);
 }
+
+// 터치 조작 연결
+function applyTouch() {
+  document.body.classList.toggle('touch', input.isTouch);
+  fishing.touchMode = input.isTouch;
+  $('start').textContent = input.isTouch ? '화면을 터치해 시작' : '클릭하거나 아무 키나 눌러 시작';
+  setMode(mode);
+}
+input.onTouchDetected = applyTouch;
+input.bindTouchUI(document.body);
+applyTouch();
+// iOS는 사용자 동작 안에서만 소리를 켤 수 있다
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => sfx.init(), { passive: true });
 
 // 디버그/테스트용 핸들
 window.__fish = { world, fishing, input, save, FISH, get mode() { return mode; } };

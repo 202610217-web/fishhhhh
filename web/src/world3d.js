@@ -335,8 +335,8 @@ export class World3D {
     else this.moveAmt = Math.max(0, this.moveAmt - dt * 5);
 
     if (mode === 'explore' || mode === 'aim') {
-      this.yaw -= input.mouse.dx * 0.005;
-      this.pitch += input.mouse.dy * 0.004;
+      this.yaw -= input.mouse.dx * 0.005 + input.touch.dx * 0.007;
+      this.pitch += input.mouse.dy * 0.004 + input.touch.dy * 0.005;
       if (input.isDown('ArrowLeft')) this.yaw += 1.8 * dt;
       if (input.isDown('ArrowRight')) this.yaw -= 1.8 * dt;
       if (input.isDown('ArrowUp')) this.pitch += 1.0 * dt;
@@ -407,15 +407,19 @@ export class World3D {
   }
 
   updateMove(dt, input) {
-    const f = (input.isDown('KeyW') ? 1 : 0) - (input.isDown('KeyS') ? 1 : 0);
-    const s = (input.isDown('KeyD') ? 1 : 0) - (input.isDown('KeyA') ? 1 : 0);
+    const st = input.stick;
+    const f = (input.isDown('KeyW') ? 1 : 0) - (input.isDown('KeyS') ? 1 : 0) - st.y;
+    const s = (input.isDown('KeyD') ? 1 : 0) - (input.isDown('KeyA') ? 1 : 0) + st.x;
     let vx = -Math.sin(this.yaw) * f + Math.cos(this.yaw) * s;
     let vz = -Math.cos(this.yaw) * f - Math.sin(this.yaw) * s;
     const len = Math.hypot(vx, vz);
-    const moving = len > 0;
+    const moving = len > 0.15;
     this.moveAmt += ((moving ? 1 : 0) - this.moveAmt) * Math.min(1, dt * 10);
     if (!moving) return;
-    const speed = input.isDown('ShiftLeft', 'ShiftRight') ? 9 : 5.5;
+    // 조이스틱: 살짝 밀면 걷고 끝까지 밀면 달린다
+    const stickMag = Math.hypot(st.x, st.y);
+    let speed = input.isDown('ShiftLeft', 'ShiftRight') ? 9 : 5.5;
+    if (stickMag > 0.15) speed = stickMag > 0.92 ? 9 : 5.5 * Math.max(0.35, stickMag);
     vx = (vx / len) * speed * dt;
     vz = (vz / len) * speed * dt;
     if (this.canStand(this.pos.x + vx, this.pos.z)) this.pos.x += vx;

@@ -147,6 +147,11 @@ export class Fishing2D {
       this.mouseActive = false;
       this.target.x += mx * 200 * dt;
       this.target.y += my * 170 * dt;
+    } else if (input.touch && (input.touch.dx || input.touch.dy) && mouse) {
+      // 터치: 화면을 드래그한 만큼 찌/바늘 목표가 움직인다 (절대 위치로 튀지 않게)
+      this.mouseActive = false;
+      this.target.x += (input.touch.dx / mouse.s) * 1.3;
+      this.target.y += (input.touch.dy / mouse.s) * 1.3;
     } else if (mouse && input.mouse.moved) {
       this.mouseActive = true;
     }
@@ -475,13 +480,17 @@ export class Fishing2D {
       c.save(); c.translate(this.bobber.x, SURF - 90); c.scale(s, s);
       text(c, '!', 0, 0, 110, '#ffdf3f', 'center', true);
       c.restore();
-      text(c, '지금! SPACE / 클릭', this.bobber.x, SURF - 170, 36, '#fff', 'center', true);
+      text(c, this.touchMode ? '지금! 챔질 버튼!' : '지금! SPACE / 클릭', this.bobber.x, SURF - 170, 36, '#fff', 'center', true);
     }
 
     if (this.phase === 'fight' && this.fight) this.drawFightUI();
 
     // 아래 도움말
-    const hints = {
+    const hints = this.touchMode ? {
+      wait: '화면을 드래그해 찌·수심 조절 · 찌가 쑥 들어가면 [챔질] 버튼',
+      bite: '[챔질] 버튼을 눌러요!',
+      fight: '[감기] 버튼을 꾹 누르면 릴 감기 · 장력을 초록 구간에 유지하세요',
+    } : {
       wait: '←→ 찌 위치 · ↑↓ 수심 (마우스도 가능) · 입질이 오면 SPACE · Esc 돌아가기',
       bite: 'SPACE 또는 클릭으로 챔질!',
       fight: 'SPACE / 마우스를 누르고 있으면 릴 감기 · 장력을 초록 구간에 유지하세요',
@@ -502,7 +511,7 @@ export class Fishing2D {
   drawFightUI() {
     const c = this.ctx, F = this.fight, SAFE = F.safe;
     // 장력 게이지 (오른쪽 세로)
-    const gx = 1800, gy = 200, gw = 54, gh = 600;
+    const gx = this.touchMode ? 64 : 1800, gy = 200, gw = 54, gh = 600; // 터치 모드에선 오른쪽 버튼과 겹치지 않게 왼쪽
     panel(c, gx - 26, gy - 70, gw + 52, gh + 120);
     text(c, '장력', gx + gw / 2, gy - 38, 26, '#fff', 'center');
     c.fillStyle = '#2a4a66'; c.fillRect(gx, gy, gw, gh);

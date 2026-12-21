@@ -2,11 +2,13 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>fishhhhh</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b2440; user-select: none;
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b2440; user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent;
     font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "WenQuanYi Zen Hei", sans-serif; color: #fff; }
   canvas#three { position: fixed; inset: 0; display: block; }
   canvas#fish2d { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain; background: #0d3a66; }
@@ -56,7 +58,7 @@
   .badge { display: inline-block; padding: 4px 14px; border-radius: 20px; font-weight: 800; font-size: 15px; }
   .badge.new { background: #ff5f7e; } .badge.best { background: #3fbf66; }
   #result .cont { color: #9db6cc; font-size: 14px; }
-  #dex { position: fixed; inset: 0; background: rgba(5,20,35,.78); display: flex; flex-direction: column; align-items: center; padding: 30px; overflow: auto; }
+  #dex { touch-action: pan-y; -webkit-overflow-scrolling: touch; position: fixed; inset: 0; background: rgba(5,20,35,.78); display: flex; flex-direction: column; align-items: center; padding: 30px; overflow: auto; }
   #dex h2 { margin: 0 0 4px; font-size: 32px; } #dex .sub { color: #a9c7e0; margin-bottom: 18px; }
   #dexGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; width: min(1180px, 100%); }
   .card { background: rgba(20,55,90,.85); border-radius: 14px; padding: 12px; text-align: center; border: 2px solid rgba(255,255,255,.08); }
@@ -66,6 +68,46 @@
   .card .rar { font-size: 14px; font-weight: 700; margin: 2px 0 6px; }
   .card .info { font-size: 13px; color: #b9d3ea; }
   .card .desc { font-size: 13px; color: #e5f1fb; margin-top: 6px; }
+  /* ---------- 터치 조작 ---------- */
+  #touchUI > * { display: none; position: fixed; z-index: 5; touch-action: none; }
+  .tbtn { display: flex; align-items: center; justify-content: center; font-weight: 900; color: #fff;
+    background: rgba(8, 28, 48, .6); border: 2px solid rgba(255,255,255,.35); border-radius: 50%;
+    backdrop-filter: blur(4px); transition: transform .08s, background .08s; }
+  .tbtn.on { transform: scale(.92); background: rgba(255, 210, 63, .55); }
+  .tbtn.small { width: 54px; height: 54px; font-size: 24px; top: calc(14px + env(safe-area-inset-top)); }
+  #btnBack { right: calc(16px + env(safe-area-inset-right)); }
+  #btnDex { right: calc(80px + env(safe-area-inset-right)); }
+  #btnSound { right: calc(144px + env(safe-area-inset-right)); font-size: 20px; }
+  #btnAction { width: 128px; height: 128px; font-size: 26px; right: calc(26px + env(safe-area-inset-right));
+    bottom: calc(26px + env(safe-area-inset-bottom)); background: rgba(255, 196, 40, .82); color: #2a2100; border-color: #fff;
+    box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  #btnAction.on { background: #ffe27a; }
+  #stick { width: 150px; height: 150px; left: calc(26px + env(safe-area-inset-left)); bottom: calc(26px + env(safe-area-inset-bottom));
+    border-radius: 50%; background: rgba(8, 28, 48, .45); border: 2px solid rgba(255,255,255,.3); }
+  #stick .knob { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%;
+    background: rgba(255,255,255,.85); box-shadow: 0 3px 10px rgba(0,0,0,.3); pointer-events: none; }
+  body.touch[data-mode=explore] #stick,
+  body.touch[data-mode=explore] #btnDex,
+  body.touch[data-mode=explore] #btnSound,
+  body.touch[data-mode=aim] #btnAction,
+  body.touch[data-mode=aim] #btnBack,
+  body.touch[data-mode=dex] #btnBack,
+  body.touch[data-mode=fishing][data-phase=wait] #btnAction,
+  body.touch[data-mode=fishing][data-phase=wait] #btnBack,
+  body.touch[data-mode=fishing][data-phase=bite] #btnAction,
+  body.touch[data-mode=fishing][data-phase=fight] #btnAction { display: flex; }
+  body.touch #prompt { cursor: pointer; pointer-events: auto; font-size: 20px; padding: 16px 26px; }
+  body.touch #hint { font-size: 13px; white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 380px); bottom: 30px; }
+  body.touch #aim { bottom: 180px; }
+  body.touch #hud { font-size: 14px; padding: 8px 14px; }
+  #rotate { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 20; padding: 10px; text-align: center;
+    background: rgba(255, 196, 40, .92); color: #2a2100; font-weight: 800; pointer-events: none; }
+  @media (orientation: portrait) and (max-width: 700px) { body.touch #rotate { display: block; } }
+  @media (max-height: 500px) {
+    #stick { width: 120px; height: 120px; } #stick .knob { width: 52px; height: 52px; margin: -26px 0 0 -26px; }
+    #btnAction { width: 104px; height: 104px; font-size: 22px; }
+    body.touch #aim { bottom: 140px; } #title .keys { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -73,7 +115,7 @@
 <canvas id="fish2d" class="hidden"></canvas>
 <div id="fade"></div>
 <div id="hud" class="panel hidden"></div>
-<div id="prompt" class="panel hidden"></div>
+<div id="prompt" class="panel hidden" data-key="KeyE"></div>
 <div id="hint" class="panel hidden"></div>
 <div id="toast"></div>
 <div id="aim" class="panel hidden">
@@ -92,7 +134,7 @@
     <div class="cont">Space / 클릭으로 계속</div>
   </div>
 </div>
-<div id="dex" class="hidden">
+<div id="dex" class="hidden scroll">
   <h2>📖 물고기 도감</h2>
   <div class="sub">발견 <span id="dexCount"></span> · B / Esc 닫기</div>
   <div id="dexGrid"></div>
@@ -107,6 +149,14 @@
     낚시: <b>←→↑↓</b> 찌·수심 조절 → 찌가 쑥! 들어가면 <b>Space</b> → <b>Space</b> 꾹 눌러 감기
   </div>
 </div>
+<div id="touchUI">
+  <div id="stick"><div class="knob"></div></div>
+  <div id="btnAction" class="tbtn" data-key="Space">챔질</div>
+  <div id="btnBack" class="tbtn small" data-key="Escape">✕</div>
+  <div id="btnDex" class="tbtn small" data-key="KeyB">📖</div>
+  <div id="btnSound" class="tbtn small" data-key="KeyM">🔊</div>
+</div>
+<div id="rotate">📱 화면을 가로로 돌리면 더 편하게 할 수 있어요</div>
 <!--SCRIPT-->
 </body>
 </html>
