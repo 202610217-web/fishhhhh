@@ -11,7 +11,8 @@
     -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent;
     font-family: Galmuri, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "WenQuanYi Zen Hei", sans-serif; color: #fff; }
   canvas#three { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; image-rendering: pixelated; image-rendering: crisp-edges; }
-  canvas#fish2d { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain; background: #0d3a66; image-rendering: pixelated; }
+  canvas#huntUI { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+  #clock { position: fixed; top: 18px; right: 18px; padding: 10px 18px; font-size: 18px; color: #fff4dc; }
   canvas { image-rendering: pixelated; }
   .hidden { display: none !important; }
   .panel { background: rgba(8, 28, 48, .62); border-radius: 14px; backdrop-filter: blur(4px); }
@@ -115,23 +116,31 @@
   :root { --notch: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px); }
   .panel, .tbtn, #start, .card, #result .box, .badge, #aim .bar, #stick, #stick .knob, #hint b, #prompt b, #title .keys b {
     border-radius: 0 !important; clip-path: var(--notch); }
-  .panel { background: rgba(10, 32, 58, .92); border: 4px solid #dff1ff; backdrop-filter: none; }
-  .tbtn { border: 4px solid #dff1ff; backdrop-filter: none; background: rgba(10, 32, 58, .85); }
-  #btnAction { border-color: #fff6c8; }
-  #stick { border: 4px solid #dff1ff; background: rgba(10, 32, 58, .55); }
-  #title h1 { font-weight: 700; text-shadow: 6px 6px 0 #1f6fa8, 12px 12px 0 rgba(0,0,0,.25); letter-spacing: 4px; }
-  #title .sub, #toast { text-shadow: 3px 3px 0 #08182a; }
+  /* 따뜻한 나무 판자 톤 UI */
+  .panel { background: rgba(74, 44, 26, .93); border: 4px solid #f2c46a; backdrop-filter: none; color: #fff4dc; }
+  .tbtn { border: 4px solid #f2c46a; backdrop-filter: none; background: rgba(74, 44, 26, .85); color: #fff4dc; }
+  #btnAction { border-color: #fff4dc; }
+  #stick { border: 4px solid #f2c46a; background: rgba(74, 44, 26, .5); }
+  #hint { color: #f6e2bc; } #hint b, #title .keys b { background: rgba(242,196,106,.25); color: #fff4dc; }
+  #title h1 { font-weight: 700; text-shadow: 6px 6px 0 #a8683a, 12px 12px 0 rgba(40,20,8,.3); letter-spacing: 4px; }
+  #title .sub, #toast { text-shadow: 3px 3px 0 #2a1608; }
+  #result { background: rgba(30,16,6,.4); }
+  #result .box, .card { background: rgba(74, 44, 26, .95); }
+  .card.unknown { background: rgba(50, 30, 18, .92); }
+  #dex { background: rgba(30, 18, 10, .8); }
+  #resultSize { color: #ffd98a; } #resultDesc, .card .info, #dex .sub, #result .cont { color: #e8d2a8; }
   #toast { font-weight: 700; }
   #start { border: 4px solid #fff6c8; }
-  #result .box { border: 5px solid #ffd23f; box-shadow: none; }
-  .card { border: 4px solid rgba(223,241,255,.35); }
+  #result .box { border: 5px solid #f2c46a; box-shadow: none; }
+  .card { border: 4px solid rgba(242,196,106,.5); }
   #aim .fill { border-right: 6px solid #fff; background: #3aa0f0; }
   #dex h2, #resultName { font-weight: 700; }
 </style>
 </head>
 <body>
 <canvas id="three"></canvas>
-<canvas id="fish2d" class="hidden"></canvas>
+<canvas id="huntUI"></canvas>
+<div id="clock" class="panel"></div>
 <div id="fade"></div>
 <div id="hud" class="panel hidden"></div>
 <div id="prompt" class="panel hidden" data-key="KeyE"></div>
