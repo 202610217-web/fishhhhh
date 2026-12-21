@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fishhhhh</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b2440; user-select: none;
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "WenQuanYi Zen Hei", sans-serif; color: #fff; }
+  canvas#three { position: fixed; inset: 0; display: block; }
+  canvas#fish2d { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain; background: #0d3a66; }
+  .hidden { display: none !important; }
+  .panel { background: rgba(8, 28, 48, .62); border-radius: 14px; backdrop-filter: blur(4px); }
+  #hud { position: fixed; top: 18px; left: 18px; padding: 10px 18px; font-size: 17px; }
+  #hud b { color: #ffd23f; }
+  #hint { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 10px 20px; font-size: 15px;
+    white-space: nowrap; color: #dbeeff; }
+  #hint b { color: #fff; background: rgba(255,255,255,.14); padding: 1px 7px; border-radius: 6px; }
+  #prompt { position: fixed; top: 58%; left: 50%; transform: translateX(-50%); padding: 12px 24px; font-size: 22px; font-weight: 700;
+    animation: bob 1.2s ease-in-out infinite; }
+  #prompt b { background: #ffd23f; color: #222; padding: 2px 11px; border-radius: 8px; }
+  @keyframes bob { 50% { transform: translate(-50%, -6px); } }
+  #toast { position: fixed; top: 28%; left: 50%; transform: translate(-50%, 10px) scale(.9); font-size: 54px; font-weight: 900;
+    text-shadow: 0 4px 0 rgba(0,0,0,.35), 0 0 20px rgba(0,0,0,.3); opacity: 0; transition: .25s; pointer-events: none; }
+  #toast.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  #aim { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); width: min(560px, 80vw); padding: 16px 22px; text-align: center; }
+  #aim .label { font-weight: 700; margin-bottom: 10px; font-size: 18px; }
+  #aim .bar { position: relative; height: 26px; background: #1d3954; border-radius: 13px; overflow: hidden; }
+  #aim .zone { position: absolute; top: 0; bottom: 0; left: 70%; width: 24%; background: rgba(125,255,154,.35); }
+  #aim .zone.perfect { left: 80%; width: 8%; background: rgba(255,210,63,.75); }
+  #aim .fill { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-right: 4px solid #fff; background: linear-gradient(90deg, #2a7fd4, #59c3ff); opacity: .9; }
+  #fade { position: fixed; inset: 0; opacity: 0; pointer-events: none; }
+  #fade.dive { background: radial-gradient(circle at 50% 45%, #5ec8ee 0%, #2685bd 45%, #0d3a66 100%); }
+  #fade.surface { background: radial-gradient(circle at 50% 40%, #e4f6ff 0%, #7cc4f0 60%, #3aa6d8 100%); }
+  #title { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, rgba(10,40,70,.15), rgba(10,40,70,.55)); text-align: center; }
+  #title h1 { font-size: clamp(56px, 11vw, 130px); margin: 0; letter-spacing: 2px; color: #fff;
+    text-shadow: 0 6px 0 #1f6fa8, 0 10px 30px rgba(0,0,0,.35); }
+  #title .sub { font-size: 22px; margin: 10px 0 34px; text-shadow: 0 2px 6px rgba(0,0,0,.5); }
+  #start, #loading { font-size: 22px; font-weight: 700; padding: 14px 30px; }
+  #start { background: #ffd23f; color: #233; border-radius: 40px; animation: pulse 1.4s infinite; cursor: pointer; }
+  @keyframes pulse { 50% { transform: scale(1.06); } }
+  #title .keys { margin-top: 34px; font-size: 15px; line-height: 1.9; color: #e3f2ff; padding: 14px 24px; }
+  #title .keys b { background: rgba(255,255,255,.16); padding: 1px 8px; border-radius: 6px; }
+  #result { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(5,20,35,.45); }
+  #result .box { width: min(520px, 92vw); padding: 26px 30px 22px; text-align: center; background: rgba(10,34,58,.92);
+    border-radius: 22px; border: 3px solid #ffd23f; box-shadow: 0 20px 60px rgba(0,0,0,.4); animation: pop .35s ease-out; }
+  @keyframes pop { from { transform: scale(.7); opacity: 0; } }
+  #result .caught { color: #ffd23f; font-weight: 900; font-size: 20px; letter-spacing: 3px; }
+  #result canvas { width: 420px; max-width: 100%; height: auto; }
+  #resultName { font-size: 40px; font-weight: 900; margin: 4px 0; }
+  #resultRar { font-size: 18px; font-weight: 700; }
+  #resultSize { font-size: 30px; font-weight: 800; margin: 8px 0; color: #9fd8ff; }
+  #resultDesc { color: #cfe3f5; font-size: 15px; margin: 8px 0 14px; }
+  .badge { display: inline-block; padding: 4px 14px; border-radius: 20px; font-weight: 800; font-size: 15px; }
+  .badge.new { background: #ff5f7e; } .badge.best { background: #3fbf66; }
+  #result .cont { color: #9db6cc; font-size: 14px; }
+  #dex { position: fixed; inset: 0; background: rgba(5,20,35,.78); display: flex; flex-direction: column; align-items: center; padding: 30px; overflow: auto; }
+  #dex h2 { margin: 0 0 4px; font-size: 32px; } #dex .sub { color: #a9c7e0; margin-bottom: 18px; }
+  #dexGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; width: min(1180px, 100%); }
+  .card { background: rgba(20,55,90,.85); border-radius: 14px; padding: 12px; text-align: center; border: 2px solid rgba(255,255,255,.08); }
+  .card.unknown { background: rgba(14,36,58,.85); }
+  .card canvas { width: 200px; height: 100px; }
+  .card .name { font-size: 20px; font-weight: 800; margin-top: 4px; }
+  .card .rar { font-size: 14px; font-weight: 700; margin: 2px 0 6px; }
+  .card .info { font-size: 13px; color: #b9d3ea; }
+  .card .desc { font-size: 13px; color: #e5f1fb; margin-top: 6px; }
+</style>
+</head>
+<body>
+<canvas id="three"></canvas>
+<canvas id="fish2d" class="hidden"></canvas>
+<div id="fade"></div>
+<div id="hud" class="panel hidden"></div>
+<div id="prompt" class="panel hidden"></div>
+<div id="hint" class="panel hidden"></div>
+<div id="toast"></div>
+<div id="aim" class="panel hidden">
+  <div class="label">🎣 던질 힘</div>
+  <div class="bar"><div class="zone"></div><div class="zone perfect"></div><div id="aimFill" class="fill"></div></div>
+</div>
+<div id="result" class="hidden">
+  <div class="box">
+    <div class="caught">CAUGHT!</div>
+    <div id="resultFish"></div>
+    <div id="resultName"></div>
+    <div id="resultRar"></div>
+    <div id="resultSize"></div>
+    <div id="resultBadge"></div>
+    <div id="resultDesc"></div>
+    <div class="cont">Space / 클릭으로 계속</div>
+  </div>
+</div>
+<div id="dex" class="hidden">
+  <h2>📖 물고기 도감</h2>
+  <div class="sub">발견 <span id="dexCount"></span> · B / Esc 닫기</div>
+  <div id="dexGrid"></div>
+</div>
+<div id="title">
+  <h1>fishhhhh</h1>
+  <div class="sub">섬을 돌아다니다가, 낚시는 물속 2D 화면에서!</div>
+  <div id="loading">섬을 불러오는 중…</div>
+  <div id="start" class="hidden">클릭하거나 아무 키나 눌러 시작</div>
+  <div class="keys panel">
+    <b>WASD</b> 이동 &nbsp; <b>드래그</b> 시점 &nbsp; <b>E</b> 노란 표시에서 낚시 &nbsp; <b>B</b> 도감<br>
+    낚시: <b>←→↑↓</b> 찌·수심 조절 → 찌가 쑥! 들어가면 <b>Space</b> → <b>Space</b> 꾹 눌러 감기
+  </div>
+</div>
+<!--SCRIPT-->
+</body>
+</html>

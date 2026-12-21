@@ -1,6 +1,6 @@
 """3D 탐험용 섬 배경 생성.
 실행: python build_world3d.py   (bpy 모듈 필요: pip install bpy)
-결과: art/blender/world3d.blend, art/export/world3d.fbx, art/preview/world3d_preview.png
+결과: art/blender/world3d.blend, art/export/world3d.fbx, art/export/world3d.glb, art/preview/world3d_preview.png
 """
 import math, os, random, sys
 import bpy, bmesh
@@ -251,6 +251,9 @@ bpy.ops.export_scene.fbx(filepath=os.path.join(ART, 'export', 'world3d.fbx'),
                          use_selection=True, apply_scale_options='FBX_SCALE_ALL',
                          axis_forward='-Z', axis_up='Y', bake_space_transform=True,
                          object_types={'MESH', 'EMPTY'}, mesh_smooth_type='FACE')
+
+bpy.ops.export_scene.gltf(filepath=os.path.join(ART, 'export', 'world3d.glb'), export_format='GLB',
+                          export_cameras=False, export_lights=False, export_apply=True, export_yup=True)
 
 setup_cycles(samples=int(os.environ.get('SAMPLES', 48)))
 for name, loc, tgt, lens in [
