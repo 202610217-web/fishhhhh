@@ -287,7 +287,7 @@ def pon_r(z):
 def pon(z, a, off=0): r = pon_r(z) + off; return Vector((r * sin(a), -r * .92 * cos(a), z))
 def pon_color(p):
     a = math.atan2(p.x, -p.y / .92); cusp = 1 - abs(sin(a * 5.5 + .4)); line = .515 + .04 * cusp
-    if abs(p.z - (line - .042)) < .0105: return COL['white']
+    if abs(p.z - (line - .042)) < .017: return COL['white']
     if p.z < line: return COL['blue']
     if p.z > .885 + .03 * abs(cos(a)) and abs(sin(a)) > .5: return COL['sub']
     return COL['cloth']
@@ -393,6 +393,7 @@ ra, rb = frame(RD, Vector((1, 0, 0))); hub = curve(.20) + rb * .0 - Vector((0, 0
 disc = lambda x, r, n=8: [hub + side * x + (Vector((0, 1, 0)) * cos(2 * pi * k / n) + Vector((0, 0, 1)) * sin(2 * pi * k / n)) * r for k in range(n)]
 loft(P, [disc(-.045, .058), disc(-.012, .062), disc(.012, .046), disc(.045, .046)], ['metal', 'gold', 'yellow'], G, cap0='metal', cap1='yellow')
 TIP = curve(1.12); BC = TIP - Vector((0, 0, .50))
+P = part('FishingLine')   # 던질 때는 숨기고 게임의 찌·줄로 바꾼다
 loft(P, tube([TIP, BC + Vector((0, 0, .05))], [.004, .004], 4), ['white'], G)
 bobber(P, BC, .056, (0, 0, 1), G, 0, n=8)
 hk = [BC + Vector((x, 0, z)) for x, z in ((0, -.045), (0, -.12), (.012, -.150), (.040, -.155), (.055, -.125))]
@@ -477,7 +478,7 @@ bone('Rod', GRIP, GRIP + RD * .3, 'LowerArm.R')
 bpy.ops.object.mode_set(mode='OBJECT')
 
 OBJ = []; report = {}; OPEN_OK = {'Hood', 'Head', 'Hair', 'HoodEye.L', 'HoodEye.R', 'Poncho', 'Arm.L', 'Arm.R', 'Leg.L', 'Leg.R', 'Boot.L', 'Boot.R',
-                                 'Strap', 'Drawstrings', 'BobberOrnament', 'FishingRod', 'EarFin.L', 'EarFin.R', 'DorsalFin', 'FishPouch'}
+                                 'Strap', 'Drawstrings', 'BobberOrnament', 'FishingRod', 'FishingLine', 'EarFin.L', 'EarFin.R', 'DorsalFin', 'FishPouch'}
 for P in PARTS:
     me = bpy.data.meshes.new(P.name); me.from_pydata(P.v, [], P.f)
     uvl = me.uv_layers.new(name='UVMap')

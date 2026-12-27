@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import glbUrl from '../../art/export/world3d.glb';
 import nakssiUrl from '../../art/export/nakssi.glb';
 import { Nakssi } from './nakssi.js';
+import { PixelPipeline, dotted, scatterPlants, pixelFace, pixelAtlas } from './pixelart.js';
 
 const N = 110, SIZE = 100, STEP = SIZE / N; // build_world3d.py 의 지형 격자와 동일
 const PLAYER_R = 0.4;
@@ -18,10 +19,8 @@ const lerpAngle = (a, b, k) => {
   if (d < -Math.PI) d += Math.PI * 2;
   return a + d * k;
 };
-const ease = (k) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
 // ---------- 도트(픽셀아트) 스타일 ----------
-const PIXEL_ROWS = 250; // 화면 세로를 이 정도 픽셀로 렌더한 뒤 계단식으로 확대
 // 3단계 툰 명암 (부드러운 그라데이션 대신 색이 딱딱 끊긴다)
 const TOON_RAMP = (() => {
   const t = new THREE.DataTexture(new Uint8Array([165, 160, 170, 255, 215, 212, 214, 255, 255, 255, 255, 255]), 3, 1);
@@ -35,6 +34,12 @@ const PALETTE = {
   M_Grass: 0x86b84a, M_GrassDark: 0x6aa23e, M_Sand: 0xe8c98a, M_Seabed: 0xc9a86a, M_Rock: 0x9a958c,
   M_Wood: 0xa8683a, M_WoodDark: 0x6e4226, M_Roof: 0xc4573c, M_Wall: 0xe9d2a6, M_Leaf: 0x2f7f5a,
   M_LeafLight: 0x4a9e5e, M_Trunk: 0x7a4e2c, M_FishingMarker: 0xffcf5a,
+};
+// 재질별 도트 무늬: [무늬, 1m당 도트 수, 옆면 기준]
+const DOTS = {
+  M_Grass: ['grass', 13], M_GrassDark: ['grass', 13], M_Sand: ['sand', 12], M_Seabed: ['sand', 7], M_Rock: ['rock', 11],
+  M_Wood: ['wood', 13], M_WoodDark: ['wood', 13], M_Roof: ['roof', 14, true], M_Wall: ['wall', 11], M_Leaf: ['leaf', 10, true],
+  M_LeafLight: ['leaf', 10, true], M_Trunk: ['wood', 13],
 };
 
 // ---------- 하루 시간 (0~24시) 별 색 ----------
@@ -84,9 +89,9 @@ void main() {
   float h = -6.0;
   if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) h = texture2D(hmap, uv).r * 10.0 - 6.0;
   vec3 c = vec3(0.2, 0.5, 0.68);                    // 깊은 물
-  float a = 0.62;
+  float a = 1.0;
   if (h > -3.2) c = vec3(0.25, 0.58, 0.74);
-  if (h > -1.6) { c = vec3(0.33, 0.66, 0.76); a = 0.75; } // 얕은 물
+  if (h > -1.6) { c = vec3(0.33, 0.66, 0.76); a = 0.82; } // 얕은 물
   float wave = 0.18 * sin(time * 1.6 + cell.x * 0.35 + cell.y * 0.25);
   if (h > -0.75 + wave) { c = vec3(0.58, 0.82, 0.84); a = 0.95; }
   if (h > -0.42 + wave) { c = vec3(0.93, 0.96, 0.9); a = 1.0; }  // 해안 거품
@@ -96,12 +101,12 @@ void main() {
   float seg = floor(x);
   float dash = step(fract(x), 0.22) * step(0.6, hash(seg * 1.7 + row * 13.0)) * step(fract(vW.z * 0.45), 0.2);
   if (h < -0.9) { c = mix(c, vec3(0.6, 0.82, 0.88), dash); a = mix(a, 1.0, dash); }
-  gl_FragColor = vec4(c * tint, a);
+  gl_FragColor = vec4(pow(c * tint, vec3(2.2)), a);
 }`;
 
 export class World3D {
   constructor(canvas) {
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true }));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false }));
     r.setPixelRatio(1);
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.BasicShadowMap; // 딱딱한 그림자 = 도트 느낌
@@ -127,17 +132,16 @@ export class World3D {
     this.time = 0;
     this.hour = 7;          // 게임 속 시각 (0~24). 낮 1시간 = 20초, 밤은 두 배 빠르게
     this.shake = 0;
-    this.hunting = null;    // { aimPoint } 작살 사냥 중
+    this.fishing = null;    // { aimPoint } 낚시 중
     this.yaw = 0.9; this.pitch = 0.38; this.camDist = 9;
     this.camPos = V(); this.camLook = V(); this.camInit = false;
-    this.zoom = 0;
     this.pos = V(); this.facing = 0; this.groundY = 0; this.walkT = 0; this.moveAmt = 0;
     this.fishingSpot = null;
-    this.castAnim = null;
     this.ripples = [];
     this.drops = [];
 
-    this.player = this.makePlayer();
+    this.pipe = new PixelPipeline(r);
+    this.player = new THREE.Group();
     s.add(this.player);
     this.makeBobber();
     this.makeClouds();
@@ -148,17 +152,13 @@ export class World3D {
   }
 
   resize() {
-    // 작은 해상도로 렌더하고 CSS(image-rendering: pixelated)로 확대 → 도트
-    const px = Math.max(2, Math.round(innerHeight / PIXEL_ROWS));
-    this.pixelSize = px;
-    this.renderer.setSize(Math.ceil(innerWidth / px), Math.ceil(innerHeight / px), false);
-    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.aspect = this.pipe.resize();
     this.camera.updateProjectionMatrix();
   }
 
   async load() {
     const [gltf, hero] = await Promise.all([new GLTFLoader().loadAsync(glbUrl), new GLTFLoader().loadAsync(nakssiUrl)]);
-    this.nakssi = new Nakssi(hero.scene, (map) => toon(0xffffff, { map }));
+    this.nakssi = new Nakssi(hero.scene, (map, name) => toon(0xffffff, { map: name === 'M_NakssiFace' ? pixelFace() : pixelAtlas(map.image) }));
     this.player.add(hero.scene);
     const root = (this.root = gltf.scene);
     this.scene.add(root);
@@ -180,7 +180,10 @@ export class World3D {
         } else o.material = windowMat;
       } else {
         // 툰 재질 + 도트 팔레트로 교체 (재질 이름별로 하나씩 공유)
-        mats[m.name] ||= toon(PALETTE[m.name] ?? m.color.getHex(), { flatShading: true });
+        if (!mats[m.name]) {
+          const mt = (mats[m.name] = toon(PALETTE[m.name] ?? m.color.getHex(), { flatShading: true }));
+          if (DOTS[m.name]) dotted(mt, ...DOTS[m.name]);
+        }
         o.material = mats[m.name];
       }
     });
@@ -198,6 +201,11 @@ export class World3D {
       }
     });
 
+    // 풀밭에 풀포기와 꽃
+    const lawns = [];
+    root.getObjectByName('Terrain').traverse((o) => { if (o.isMesh && (o.material === mats.M_Grass || o.material === mats.M_GrassDark)) lawns.push(o); });
+    if (lawns.length) this.scene.add(...scatterPlants(lawns, (map) => toon(0xffffff, { map, alphaTest: 0.5, side: THREE.DoubleSide, transparent: true, depthWrite: false })).map((m) => { m.renderOrder = 3; return m; }));
+
     // 물: 높이맵 텍스처로 해안선 거품을 그리는 도트 셰이더
     const R = N + 1, hm = new Uint8Array(R * R * 4);
     for (let k = 0; k < R * R; k++) {
@@ -209,7 +217,8 @@ export class World3D {
     hmTex.needsUpdate = true;
     this.waterUniforms = { time: { value: 0 }, hmap: { value: hmTex } };
     this.waterUniforms.tint = { value: new THREE.Color(1, 1, 1) };
-    this.water.material = new THREE.ShaderMaterial({ uniforms: this.waterUniforms, vertexShader: WATER_VERT, fragmentShader: WATER_FRAG, transparent: true });
+    this.water.material = new THREE.ShaderMaterial({ uniforms: this.waterUniforms, vertexShader: WATER_VERT, fragmentShader: WATER_FRAG, transparent: true, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.ZeroFactor });
     this.water.renderOrder = 2;
     // 섬 밖 깊은 바다 바닥 (물이 반투명이라 비쳐 보인다)
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshBasicMaterial({ color: 0x163a52, fog: false }));
@@ -307,45 +316,6 @@ export class World3D {
     return true;
   }
 
-  // ---------- 캐릭터 (몸은 load()에서 붙는 nakssi.glb, 여기서는 손에 드는 도구만) ----------
-  makePlayer() {
-    const g = new THREE.Group();
-    const mat = (c) => toon(c, { flatShading: true });
-    const add = (parent, geo, m, x, y, z) => {
-      const o = new THREE.Mesh(geo, m);
-      o.position.set(x, y, z);
-      o.castShadow = true;
-      parent.add(o);
-      return o;
-    };
-    // 낚싯대 (낚시할 때만 보임)
-    const rod = (this.rod = new THREE.Group());
-    rod.position.set(0.42, 1.15, 0.3);
-    add(rod, new THREE.CylinderGeometry(0.018, 0.04, 2.6, 6).translate(0, 1.3, 0), mat(0x5a3a22), 0, 0, 0);
-    add(rod, new THREE.CylinderGeometry(0.07, 0.07, 0.12, 8).rotateZ(Math.PI / 2), mat(0x888888), 0.06, 0.35, 0);
-    this.rodTip = new THREE.Object3D();
-    this.rodTip.position.y = 2.6;
-    rod.add(this.rodTip);
-    rod.visible = false;
-    g.add(rod);
-
-    // 작살총 (사냥할 때만 보임). +z 가 총구 방향
-    const gun = (this.gun = new THREE.Group());
-    gun.position.set(-0.2, 0.82, 0.5);
-    gun.scale.setScalar(0.85);
-    add(gun, new THREE.BoxGeometry(0.11, 0.13, 0.95), mat(0x3b3b44), 0, 0, 0.3);
-    add(gun, new THREE.BoxGeometry(0.1, 0.16, 0.36), mat(0x7a4e2c), 0, -0.03, -0.3);
-    add(gun, new THREE.BoxGeometry(0.06, 0.18, 0.08), mat(0x222222), 0, -0.13, 0.05);
-    add(gun, new THREE.CylinderGeometry(0.035, 0.035, 0.2, 6).rotateX(Math.PI / 2), mat(0xc9d3dc), 0, 0.02, 0.85);
-    this.gunSpear = add(gun, new THREE.ConeGeometry(0.06, 0.22, 6).rotateX(Math.PI / 2), mat(0xe9eef2), 0, 0.02, 1.05);
-    this.gunTip = new THREE.Object3D();
-    this.gunTip.position.set(0, 0.02, 1.0);
-    gun.add(this.gunTip);
-    gun.visible = false;
-    g.add(gun);
-    return g;
-  }
-
   makeBobber() {
     const b = (this.bobber = new THREE.Group());
     const top = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2),
@@ -355,6 +325,7 @@ export class World3D {
     const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.22), toon(0xe8322c));
     stick.position.y = 0.2;
     b.add(top, bot, stick);
+    b.scale.setScalar(1.5);
     b.visible = false;
     this.scene.add(b);
 
@@ -407,14 +378,14 @@ export class World3D {
     this.scene.fog.color.copy(k.sky);
     this.hemi.color.copy(k.light);
     this.hemi.groundColor.copy(k.light).multiply(_cb.setHex(0x9a8a5a));
-    this.hemi.intensity = k.amb;
+    this.hemi.intensity = k.amb * 1.25;
     // 해: 6시에 동쪽(+x)에서 떠서 18시에 서쪽으로 진다. 밤에는 달빛으로 약하게
     const ang = ((h - 6) / 12) * Math.PI;
     const day = k.sun > 0.05;
     const sx = Math.cos(ang), sy = Math.max(0.25, Math.sin(ang));
     this.sun.position.set(day ? sx * 60 : -20, day ? sy * 60 : 50, 22);
     this.sun.color.copy(day ? k.light : _ca.setHex(0x8090d0));
-    this.sun.intensity = day ? k.sun : 0.35;
+    this.sun.intensity = day ? k.sun * 0.85 : 0.35;
     const nightK = Math.max(0, Math.min(1, (0.6 - k.sun) / 0.6));
     this.stars.material.opacity = nightK * 0.9;
     const ma = ((h + 6) / 12) * Math.PI; // 달은 해 반대편
@@ -436,29 +407,28 @@ export class World3D {
     return { text: `${ampm} ${hh}:${String(m).padStart(2, '0')}`, night: this.hour >= 19.5 || this.hour < 5.5 };
   }
 
-  // ---------- 작살 사냥 ----------
-  beginHunt(spot) {
+  // ---------- 낚시 ----------
+  beginFishing(spot) {
     this.fishingSpot = spot;
     this.pos.set(spot.pos.x, 0, spot.pos.z);
     this.facing = Math.atan2(spot.face[0], spot.face[1]);
-    this.hunting = { aimPoint: this.pos.clone().addScaledVector(this.facingVec(), 9), blend: 0 };
-    this.gun.visible = true;
+    this.fishing = { aimPoint: this.pos.clone().addScaledVector(this.facingVec(), 9), blend: 0 };
     if (spot.vis) spot.vis.visible = false;
     spot.ring.visible = false;
   }
-  endHunt() {
+  endFishing() {
     const s = this.fishingSpot;
     if (s) { if (s.vis) s.vis.visible = true; s.ring.visible = true; }
     this.fishingSpot = null;
-    this.hunting = null;
-    this.gun.visible = false;
-    this.gun.rotation.set(0, 0, 0);
+    this.fishing = null;
+    this.reelIn();
+    this.nakssi.pose = null;
     this.camInit = false;
-    this.yaw = this.facing + Math.PI; // 사냥하던 방향을 등 뒤에서 본다
+    this.yaw = this.facing + Math.PI; // 낚시하던 방향을 등 뒤에서 본다
     this.pitch = 0.38;
   }
-  /** 사냥 시점의 바다 쪽 기준 벡터 (앞, 오른쪽) */
-  huntAxes() {
+  /** 낚시 시점의 바다 쪽 기준 벡터 (앞, 오른쪽) */
+  seaAxes() {
     const f = this.facingVec(), base = this.fishingSpot ? this.fishingSpot.face : [f.x, f.z];
     const fw = V(base[0], 0, base[1]).normalize();
     return { fw, right: V(-fw.z, 0, fw.x) };
@@ -492,34 +462,10 @@ export class World3D {
   }
   facingVec() { return V(Math.sin(this.facing), 0, Math.cos(this.facing)); }
 
-  beginFishing(spot) {
-    this.fishingSpot = spot;
-    this.pos.set(spot.pos.x, 0, spot.pos.z);
-    this.facing = Math.atan2(spot.face[0], spot.face[1]);
-    this.yaw = Math.atan2(-spot.face[0], -spot.face[1]) + 0.45; // 어깨 너머 시점
-    this.pitch = 0.45;
-    this.camDist = 8;
-    this.rod.visible = true;
-    this.rod.rotation.x = 0.95;
-    if (spot.vis) spot.vis.visible = false;
-    spot.ring.visible = false;
-  }
-
-  /** 낚싯대를 휘둘러 찌를 던진다. 찌가 물에 닿으면 resolve */
-  cast(power) {
-    return new Promise((resolve) => (this.castAnim = { t: 0, power, resolve, released: false }));
-  }
-
-  endFishing() {
-    const s = this.fishingSpot;
-    if (s) { if (s.vis) s.vis.visible = true; s.ring.visible = true; }
-    this.fishingSpot = null;
-    this.castAnim = null;
-    this.bobber.visible = false;
-    this.line.visible = false;
-    this.rod.visible = false;
-    this.zoom = 0;
-  }
+  /** 찌를 내놓는다 (위치는 fishing.js가 움직인다) */
+  showBobber(p) { this.bobber.position.copy(p); this.bobber.visible = this.line.visible = true; this.nakssi.lineOut = true; }
+  /** 찌를 거두고 낚싯대에 다시 매단다 */
+  reelIn() { this.bobber.visible = this.line.visible = false; if (this.nakssi) this.nakssi.lineOut = false; }
 
   // ---------- 매 프레임 ----------
   update(dt, input, mode) {
@@ -549,34 +495,23 @@ export class World3D {
     this.player.position.set(this.pos.x, this.groundY, this.pos.z);
     this.player.rotation.y = this.facing;
 
-    let aimPitch = null;
-    if (this.hunting) {
-      // 조준점 쪽으로 몸과 총을 돌린다
-      const hp = this.hunting.aimPoint, gp = this.player.position;
-      const tgtYaw = Math.atan2(hp.x - gp.x, hp.z - gp.z);
-      this.facing = lerpAngle(this.facing, tgtYaw, Math.min(1, dt * 14));
-      const dist = Math.hypot(hp.x - gp.x, hp.z - gp.z);
-      const pitchDown = Math.atan2(0.85 + this.groundY - hp.y, dist);
-      this.gun.rotation.x = aimPitch = pitchDown;
+    if (this.fishing) {
+      // 찌를 던질 곳 쪽으로 몸을 돌린다
+      const hp = this.fishing.aimPoint, gp = this.player.position;
+      this.facing = lerpAngle(this.facing, Math.atan2(hp.x - gp.x, hp.z - gp.z), Math.min(1, dt * 10));
     }
 
-    this.nakssi.update(dt, { walkT: this.walkT, move: this.moveAmt, turn: this.facing, aim: aimPitch, night: this.clock().night });
+    this.nakssi.update(dt, { walkT: this.walkT, move: this.moveAmt, turn: this.facing, night: this.clock().night });
 
-    this.updateCast(dt);
-
-    // 찌와 낚싯줄
-    if (this.bobber.visible && !(this.castAnim && this.castAnim.flying)) {
-      this.bobber.position.y = 0.04 + Math.sin(t * 2.4) * 0.035;
-      if (Math.random() < dt * 0.6) this.addRipple(this.bobber.position.x, this.bobber.position.z, 0.8);
-    }
+    // 낚싯줄
     if (this.line.visible) {
-      const tip = this.rodTip.getWorldPosition(V()), b = this.bobber.position;
+      const tip = this.nakssi.rodTip.getWorldPosition(V()), b = this.bobber.position;
       const arr = this.line.geometry.attributes.position.array;
-      const sag = this.castAnim && this.castAnim.flying ? 0.1 : 0.25 + tip.distanceTo(b) * 0.04;
+      const sag = (this.lineSag ?? 0.3) * (0.4 + tip.distanceTo(b) * 0.09);
       for (let i = 0; i <= 24; i++) {
         const u = i / 24;
         arr[i * 3] = tip.x + (b.x - tip.x) * u;
-        arr[i * 3 + 1] = tip.y + (b.y + 0.1 - tip.y) * u - Math.sin(Math.PI * u) * sag;
+        arr[i * 3 + 1] = tip.y + (b.y + 0.3 - tip.y) * u - Math.sin(Math.PI * u) * sag;
         arr[i * 3 + 2] = tip.z + (b.z - tip.z) * u;
       }
       this.line.geometry.attributes.position.needsUpdate = true;
@@ -633,37 +568,6 @@ export class World3D {
     this.walkT += dt * speed * 1.7;
   }
 
-  updateCast(dt) {
-    const a = this.castAnim;
-    if (!a) return;
-    a.t += dt;
-    const t = a.t;
-    if (t < 0.35) this.rod.rotation.x = 0.95 + (-0.7 - 0.95) * ease(t / 0.35);
-    else if (t < 0.55) this.rod.rotation.x = -0.7 + (1.35 + 0.7) * ((t - 0.35) / 0.2);
-    else this.rod.rotation.x = 1.35 + (0.95 - 1.35) * Math.min(1, (t - 0.55) / 0.4);
-
-    if (t >= 0.5 && !a.released) {
-      a.released = true;
-      a.flying = true;
-      a.start = this.rodTip.getWorldPosition(V());
-      a.target = this.pos.clone().addScaledVector(this.facingVec(), 5 + a.power * 9);
-      a.target.y = 0.04;
-      a.dur = 0.7 + a.power * 0.4;
-      this.bobber.visible = true;
-      this.line.visible = true;
-    }
-    if (a.flying) {
-      const u = Math.min(1, (t - 0.5) / a.dur);
-      this.bobber.position.lerpVectors(a.start, a.target, u);
-      this.bobber.position.y += Math.sin(Math.PI * u) * (2.5 + a.power * 2.5);
-      if (u >= 1) {
-        a.flying = false;
-        this.splash(a.target.x, a.target.z);
-        a.resolve();
-      }
-    }
-  }
-
   updateCamera(dt, mode) {
     const cam = this.camera;
     if (mode === 'title' || mode === 'loading') {
@@ -673,23 +577,26 @@ export class World3D {
       this.camInit = false;
       return;
     }
-    if (this.hunting) {
+    if (this.fishing) {
       // 어깨 너머로 바다를 내려다보는 고정 시점. 조준점 쪽으로 살짝 따라간다
-      const { fw, right } = this.huntAxes(), p = this.player.position;
-      const want = p.clone().addScaledVector(fw, -2.6).addScaledVector(right, 1.7).add(V(0, 5.2, 0));
-      const lookAt = p.clone().addScaledVector(fw, this.hunting.lookDist || 10).addScaledVector(right, 0.4).add(V(0, -1.6, 0));
-      lookAt.lerp(this.hunting.aimPoint, 0.06);
+      const { fw, right } = this.seaAxes(), p = this.player.position;
+      const want = p.clone().addScaledVector(fw, -2.6 - Math.max(0, (this.fishing.lookDist || 10) - 11) * 0.45).addScaledVector(right, 1.7).add(V(0, 5.2, 0));
+      const lookAt = p.clone().addScaledVector(fw, this.fishing.lookDist || 10).addScaledVector(right, 0.4).add(V(0, -1.6, 0));
+      lookAt.lerp(this.fishing.aimPoint, 0.06);
       if (!this.camInit) { this.camPos.copy(want); this.camLook.copy(lookAt); this.camInit = true; }
       const k = 1 - Math.exp(-4 * dt);
       this.camPos.lerp(want, k);
       this.camLook.lerp(lookAt, k);
+      const zoom = this.fishing.zoom || 0; // 챔질·포획 순간 확 당겨 보기
+      cam.fov += (50 - zoom * 16 - cam.fov) * Math.min(1, dt * 14);
+      cam.updateProjectionMatrix();
       const sk = this.shake * this.shake * 0.35;
       cam.position.copy(this.camPos).add(V((Math.random() - 0.5) * sk, (Math.random() - 0.5) * sk, (Math.random() - 0.5) * sk));
       cam.lookAt(this.camLook);
       return;
     }
+    if (cam.fov !== 50) { cam.fov = 50; cam.updateProjectionMatrix(); }
     const look = V(this.pos.x, this.groundY + 1.4, this.pos.z);
-    if (this.fishingSpot) { look.addScaledVector(this.facingVec(), 3.5); look.y = this.groundY + 0.6; }
     const cp = Math.cos(this.pitch);
     const dir = V(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
     // 오두막 안으로 카메라가 들어가지 않게 거리를 줄인다
@@ -707,17 +614,9 @@ export class World3D {
     this.camPos.lerp(desired, k);
     this.camLook.lerp(look, k);
 
-    const pos = this.camPos.clone(), tgt = this.camLook.clone();
-    if (this.zoom > 0 && this.bobber.visible) {
-      const z = ease(this.zoom);
-      const b = this.bobber.position;
-      const back = this.facingVec().multiplyScalar(-1);
-      pos.lerp(b.clone().addScaledVector(back, 1.4).add(V(0, 0.45, 0)), z);
-      tgt.lerp(b.clone().add(V(0, -0.2, 0)), z);
-    }
-    cam.position.copy(pos);
-    cam.lookAt(tgt);
+    cam.position.copy(this.camPos);
+    cam.lookAt(this.camLook);
   }
 
-  render() { this.renderer.render(this.scene, this.camera); }
+  render() { this.pipe.render(this.scene, this.camera); }
 }

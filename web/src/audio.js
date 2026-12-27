@@ -43,11 +43,13 @@ export class Sfx {
   snap() { this.noise(0.2, 0.4, 4000); this.tone(220, 0.35, 'sawtooth', 0.12, -160); }
   fail() { [392, 330, 262].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.12, 0, i * 0.13)); }
   success() { [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.14, 0, i * 0.09)); }
-  shoot() { this.noise(0.18, 0.3, 3000); this.tone(180, 0.18, 'square', 0.1, -90); }
   boom() { this.noise(0.6, 0.5, 700); this.tone(110, 0.45, 'sawtooth', 0.14, -70); }
   dice(i = 0) { this.tone(700 + i * 180, 0.09, 'square', 0.08); this.noise(0.05, 0.15, 3000); }
   reveal() { [523, 784, 1046, 1568].forEach((f, i) => this.tone(f, 0.3, 'square', 0.08, 0, i * 0.07)); }
   miss() { this.tone(300, 0.2, 'triangle', 0.1, -150); }
   tier(i = 0) { const f = 520 * Math.pow(1.19, i); [0, 0.07, 0.14].forEach((d, k) => this.tone(f * [1, 1.25, 1.5][k], 0.16, 'square', 0.09, 0, d)); this.noise(0.12, 0.12, 2500); }
+  zap() { this.noise(0.14, 0.2, 6000); this.tone(1500, 0.12, 'sawtooth', 0.05, -1200); }
+  pop() { this.noise(0.25, 0.14, 1800); this.tone(900, 0.18, 'square', 0.03, -500); }
+  coin() { this.tone(1320, 0.05, 'square', 0.035); this.tone(1760, 0.09, 'square', 0.035, 0, 0.05); }
   select() { this.tone(660, 0.06, 'triangle', 0.08); }
 }

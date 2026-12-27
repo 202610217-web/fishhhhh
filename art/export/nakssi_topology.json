@@ -196,9 +196,19 @@
    "max_valence": 4
   },
   "FishingRod": {
-   "quads": 133,
+   "quads": 88,
    "non_quads": 0,
-   "tris": 266,
+   "tris": 176,
+   "bad_edges": 0,
+   "open_edges": 0,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "FishingLine": {
+   "quads": 45,
+   "non_quads": 0,
+   "tris": 90,
    "bad_edges": 0,
    "open_edges": 12,
    "flipped": 0,

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 const N = 4;
-const PIXEL = 3;                         // 저해상도로 렌더해 도트 느낌
+const PIXEL = 2;                         // 저해상도로 렌더해 도트 느낌
 // BoxGeometry 면 순서: +x, -x, +y, -y, +z, -z  (마주보는 면의 합 = 7)
 const FACE_VAL = [3, 4, 2, 5, 1, 6];
 const FACE_N = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map((v) => new THREE.Vector3(...v));

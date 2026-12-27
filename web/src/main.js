@@ -1,6 +1,6 @@
-// 게임 상태 머신: title → explore(3D) → fishing(3D 작살 사냥, 오버레이 UI) → result → explore
+// 게임 상태 머신: title → explore(3D) → fishing(3D 바다낚시, 오버레이 UI) → result → explore
 import { World3D } from './world3d.js';
-import { Hunt } from './hunt.js';
+import { Fishing } from './fishing.js';
 import { FISH, RARITY, MUTATIONS, drawFish, depthLabel, mutatedLook, fitLen } from './fish.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
@@ -16,7 +16,7 @@ const input = new Input();
 const sfx = new Sfx();
 const save = new Save();
 const world = new World3D($('three'));
-const hunt = new Hunt($('huntUI'), world, sfx, $('dice3d'));
+const fishing = new Fishing($('fishUI'), world, sfx, $('dice3d'));
 
 let mode = 'loading'; // loading | title | explore | busy | fishing | result | dex
 let prevMode = 'explore';
@@ -50,10 +50,10 @@ function updateHud() {
 }
 
 const TOUCH_HINTS = {
-  explore: '왼쪽 <b>조이스틱</b> 이동 (끝까지 밀면 달리기) · 화면 <b>드래그</b> 시점 · 노란 표시 근처에서 <b>🔱</b> 작살 사냥',
+  explore: '왼쪽 <b>조이스틱</b> 이동 · 화면 <b>드래그</b> 시점 · 노란 표시에서 <b>🎣</b> 낚시',
 };
 const HINTS = {
-  explore: '<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>드래그 / ←→</b> 시점 · <b>휠</b> 줌 · <b>E</b> 작살 사냥 · <b>B</b> 도감 · <b>M</b> 소리',
+  explore: '<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>드래그 / ←→</b> 시점 · <b>휠</b> 줌 · <b>E</b> 낚시 · <b>B</b> 도감 · <b>M</b> 소리',
 };
 function setMode(m) {
   mode = m;
@@ -107,12 +107,12 @@ function closeDex() {
 }
 
 // ---------------- 흐름 ----------------
-async function startHunt(spot) {
+async function startFishing(spot) {
   setMode('busy');
-  world.beginHunt(spot);
+  world.beginFishing(spot);
   sfx.select();
   await wait(0.7); // 카메라가 어깨 너머 시점으로 옮겨 가는 동안
-  hunt.start({ spot: spot.id, spotName: spot.name, onEnd: onFishingEnd });
+  fishing.start({ spot: spot.id, spotName: spot.name, onEnd: onFishingEnd });
   sfx.splash();
   setMode('fishing');
 }
@@ -148,8 +148,8 @@ function showResult(res, recs) {
 
 function backTo3D(caught = false) {
   show($('result'), false);
-  hunt.stop();
-  world.endHunt();
+  fishing.stop();
+  world.endFishing();
   if (caught) world.nakssi.celebrate();
   setMode('explore');
 }
@@ -169,9 +169,9 @@ function frame(now) {
     case 'explore': {
       const spot = world.nearSpot();
       show($('prompt'), !!spot);
-      if (spot) $('prompt').innerHTML = input.isTouch ? `🔱 &nbsp;탭해서 ${spot.name}에서 작살 사냥` : `<b>E</b> &nbsp;${spot.name}에서 작살 사냥`;
+      if (spot) $('prompt').innerHTML = input.isTouch ? `🎣 &nbsp;탭해서 ${spot.name}에서 낚시` : `<b>E</b> &nbsp;${spot.name}에서 낚시`;
       if (spot && input.wasPressed('KeyE')) {
-        startHunt(spot);
+        startFishing(spot);
       } else if (input.wasPressed('KeyB', 'Tab')) openDex();
       break;
     }
@@ -182,20 +182,20 @@ function frame(now) {
       if (input.wasPressed('Space', 'Enter', 'Escape') || input.mouse.clicked || input.tap) { sfx.select(); backTo3D(true); }
       break;
     case 'fishing':
-      hunt.update(dt, input);
+      fishing.update(dt, input);
       break;
   }
 
-  // 터치 버튼 표시용: 2D 낚시 단계와 액션 버튼 글자
-  const phase = mode === 'fishing' ? hunt.phase : '';
+  // 터치 버튼 표시용: 낚시 단계와 액션 버튼 글자
+  const phase = mode === 'fishing' ? fishing.phase : '';
   if (document.body.dataset.phase !== phase) {
     document.body.dataset.phase = phase;
-    $('btnAction').textContent = ['aim', 'shot', 'intro'].includes(phase) ? '발사' : '계속';
+    $('btnAction').textContent = { intro: '던지기', aim: '던지기', cast: '…', wait: '…', bite: '챔질!', reel: '감기!' }[phase] || '계속';
   }
 
-  world.update(dt, input, mode);
+  world.update(dt * (mode === 'fishing' ? fishing.timeScale : 1), input, mode);
   world.render();
-  hunt.draw();
+  fishing.draw();
   const ck = world.clock();
   const clockHtml = `${ck.night ? '🌙' : '☀️'} ${ck.text}`;
   if ($('clock').dataset.v !== clockHtml) { $('clock').dataset.v = clockHtml; $('clock').innerHTML = clockHtml; }
@@ -206,7 +206,7 @@ function frame(now) {
 // 터치 조작 연결
 function applyTouch() {
   document.body.classList.toggle('touch', input.isTouch);
-  hunt.touchMode = input.isTouch;
+  fishing.touchMode = input.isTouch;
   $('start').textContent = input.isTouch ? '화면을 터치해 시작' : '클릭하거나 아무 키나 눌러 시작';
   setMode(mode);
 }
@@ -217,7 +217,7 @@ applyTouch();
 for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => sfx.init(), { passive: true });
 
 // 디버그/테스트용 핸들
-window.__fish = { world, hunt, input, save, FISH, drawFish, mutatedLook, get mode() { return mode; } };
+window.__fish = { world, fishing, input, save, FISH, drawFish, mutatedLook, get mode() { return mode; } };
 
 world.load().then(() => {
   show($('loading'), false);

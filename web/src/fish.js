@@ -113,7 +113,7 @@ export const FISH = [
     art: { h: 0.44, nose: 'snout', tail: 'lunate', dorsal: 'shark', anal: 'none', pect: 'big', mouth: [0.96, 0.55] }, desc: '영리하고 장난기 많은 바다의 친구.' },
   { id: 'shark', name: '상어', rarity: 3, len: [200, 400], depth: [0.2, 0.7], speed: 160, move: 'straight',
     back: '#5a6a8a', body: '#7a8aaa', belly: '#eef0f6', fin: '#5a6a8a', spots: ['dock'],
-    art: { h: 0.42, nose: 'point', tail: 'shark', dorsal: 'shark', anal: 'small', pect: 'big', gills: 0.66 }, desc: '바다의 사냥꾼. 작살이 아니면 감히 상대 못 한다.' },
+    art: { h: 0.42, nose: 'point', tail: 'shark', dorsal: 'shark', anal: 'small', pect: 'big', gills: 0.66 }, desc: '바다의 사냥꾼. 웬만한 낚싯대로는 어림없다.' },
   { id: 'swordfish', name: '황새치', rarity: 3, len: [150, 300], depth: [0.2, 0.6], speed: 190, move: 'straight',
     back: '#2a3a8a', body: '#6a7ab0', belly: '#eef0f6', fin: '#2a3a8a', spots: ['dock'],
     art: { aspect: 0.5, h: 0.4, cy: 0.56, bill: 0.24, nose: 'point', tail: 'lunate', dorsal: 'shark', anal: 'small' }, desc: '칼 같은 주둥이로 물을 가른다.' },
