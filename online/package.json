@@ -1,0 +1,13 @@
+{
+  "name": "fishhhhh-online",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-reporter=spec",
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "deploy": "node scripts/deploy.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

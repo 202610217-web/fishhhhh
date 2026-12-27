@@ -1,0 +1,45 @@
+name: 온라인 게임 테스트와 배포
+on:
+  push:
+    paths: ['online/**', '.github/workflows/online.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: online-${{ github.ref }}
+defaults:
+  run:
+    working-directory: online
+jobs:
+  test:
+    name: 테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: online/package-lock.json }
+      - run: npm ci
+      - run: npm test
+  deploy:
+    name: 배포
+    needs: test
+    if: github.ref == 'refs/heads/claude/tender-hopper-6bg12k' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: online-deploy
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Cloudflare 키가 있는지 확인
+        working-directory: .
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error title=Cloudflare 키가 필요해요::GitHub 저장소 Settings → Secrets and variables → Actions 에 CLOUDFLARE_API_TOKEN 을 넣고 다시 실행해 주세요."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: online/package-lock.json }
+      - run: npm ci
+      - run: npm run deploy
