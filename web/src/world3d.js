@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import glbUrl from '../../art/export/world3d.glb';
+import nakssiUrl from '../../art/export/nakssi.glb';
+import { Nakssi } from './nakssi.js';
 
 const N = 110, SIZE = 100, STEP = SIZE / N; // build_world3d.py 의 지형 격자와 동일
 const PLAYER_R = 0.4;
@@ -155,7 +157,9 @@ export class World3D {
   }
 
   async load() {
-    const gltf = await new GLTFLoader().loadAsync(glbUrl);
+    const [gltf, hero] = await Promise.all([new GLTFLoader().loadAsync(glbUrl), new GLTFLoader().loadAsync(nakssiUrl)]);
+    this.nakssi = new Nakssi(hero.scene, (map) => toon(0xffffff, { map }));
+    this.player.add(hero.scene);
     const root = (this.root = gltf.scene);
     this.scene.add(root);
     root.updateMatrixWorld(true);
@@ -303,7 +307,7 @@ export class World3D {
     return true;
   }
 
-  // ---------- 캐릭터 ----------
+  // ---------- 캐릭터 (몸은 load()에서 붙는 nakssi.glb, 여기서는 손에 드는 도구만) ----------
   makePlayer() {
     const g = new THREE.Group();
     const mat = (c) => toon(c, { flatShading: true });
@@ -314,25 +318,6 @@ export class World3D {
       parent.add(o);
       return o;
     };
-    const pants = mat(0x34495e), coat = mat(0xf4c430), skin = mat(0xf2c9a0), hat = mat(0x2e6fb0), dark = mat(0x222222);
-    const limb = (x, y, m, w, h) => {
-      const pivot = new THREE.Group();
-      pivot.position.set(x, y, 0);
-      add(pivot, new THREE.BoxGeometry(w, h, w), m, 0, -h / 2, 0);
-      g.add(pivot);
-      return pivot;
-    };
-    this.legL = limb(-0.14, 0.72, pants, 0.22, 0.72);
-    this.legR = limb(0.14, 0.72, pants, 0.22, 0.72);
-    add(g, new THREE.CylinderGeometry(0.3, 0.38, 0.8, 8), coat, 0, 1.1, 0);
-    this.armL = limb(-0.42, 1.42, coat, 0.16, 0.6);
-    this.armR = limb(0.42, 1.42, coat, 0.16, 0.6);
-    add(g, new THREE.SphereGeometry(0.26, 10, 8), skin, 0, 1.74, 0);
-    add(g, new THREE.CylinderGeometry(0.42, 0.42, 0.05, 12), hat, 0, 1.93, 0);
-    add(g, new THREE.CylinderGeometry(0.2, 0.25, 0.24, 10), hat, 0, 2.05, 0);
-    add(g, new THREE.BoxGeometry(0.06, 0.06, 0.04), dark, -0.09, 1.78, 0.24);
-    add(g, new THREE.BoxGeometry(0.06, 0.06, 0.04), dark, 0.09, 1.78, 0.24);
-
     // 낚싯대 (낚시할 때만 보임)
     const rod = (this.rod = new THREE.Group());
     rod.position.set(0.42, 1.15, 0.3);
@@ -346,7 +331,8 @@ export class World3D {
 
     // 작살총 (사냥할 때만 보임). +z 가 총구 방향
     const gun = (this.gun = new THREE.Group());
-    gun.position.set(0.3, 1.38, 0.18);
+    gun.position.set(-0.2, 0.82, 0.5);
+    gun.scale.setScalar(0.85);
     add(gun, new THREE.BoxGeometry(0.11, 0.13, 0.95), mat(0x3b3b44), 0, 0, 0.3);
     add(gun, new THREE.BoxGeometry(0.1, 0.16, 0.36), mat(0x7a4e2c), 0, -0.03, -0.3);
     add(gun, new THREE.BoxGeometry(0.06, 0.18, 0.08), mat(0x222222), 0, -0.13, 0.05);
@@ -467,8 +453,6 @@ export class World3D {
     this.hunting = null;
     this.gun.visible = false;
     this.gun.rotation.set(0, 0, 0);
-    this.armR.rotation.set(0, 0, 0);
-    this.armL.rotation.set(0, 0, 0);
     this.camInit = false;
     this.yaw = this.facing + Math.PI; // 사냥하던 방향을 등 뒤에서 본다
     this.pitch = 0.38;
@@ -517,8 +501,6 @@ export class World3D {
     this.camDist = 8;
     this.rod.visible = true;
     this.rod.rotation.x = 0.95;
-    this.armR.rotation.x = -1.1;
-    this.armL.rotation.x = -0.8;
     if (spot.vis) spot.vis.visible = false;
     spot.ring.visible = false;
   }
@@ -536,8 +518,6 @@ export class World3D {
     this.bobber.visible = false;
     this.line.visible = false;
     this.rod.visible = false;
-    this.armR.rotation.x = 0;
-    this.armL.rotation.x = 0;
     this.zoom = 0;
   }
 
@@ -569,23 +549,18 @@ export class World3D {
     this.player.position.set(this.pos.x, this.groundY, this.pos.z);
     this.player.rotation.y = this.facing;
 
-    // 걷기 애니메이션
-    const sw = Math.sin(this.walkT) * 0.7 * this.moveAmt;
-    this.legL.rotation.x = sw;
-    this.legR.rotation.x = -sw;
-    if (!this.fishingSpot) { this.armL.rotation.x = -sw * 0.8; this.armR.rotation.x = sw * 0.8; }
+    let aimPitch = null;
     if (this.hunting) {
       // 조준점 쪽으로 몸과 총을 돌린다
       const hp = this.hunting.aimPoint, gp = this.player.position;
       const tgtYaw = Math.atan2(hp.x - gp.x, hp.z - gp.z);
       this.facing = lerpAngle(this.facing, tgtYaw, Math.min(1, dt * 14));
       const dist = Math.hypot(hp.x - gp.x, hp.z - gp.z);
-      const pitchDown = Math.atan2(1.4 - hp.y, dist);
-      this.gun.rotation.x = pitchDown;
-      this.armR.rotation.x = -1.35 + pitchDown;
-      this.armL.rotation.x = -1.45 + pitchDown;
-      this.armL.rotation.z = -0.35;
+      const pitchDown = Math.atan2(0.85 + this.groundY - hp.y, dist);
+      this.gun.rotation.x = aimPitch = pitchDown;
     }
+
+    this.nakssi.update(dt, { walkT: this.walkT, move: this.moveAmt, turn: this.facing, aim: aimPitch, night: this.clock().night });
 
     this.updateCast(dt);
 

@@ -1,0 +1,209 @@
+{
+ "total": {
+  "quads": 1970,
+  "tris": 3940,
+  "verts": 2250
+ },
+ "parts": {
+  "Hood": {
+   "quads": 324,
+   "non_quads": 0,
+   "tris": 648,
+   "bad_edges": 0,
+   "open_edges": 24,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "HoodEye.L": {
+   "quads": 21,
+   "non_quads": 0,
+   "tris": 42,
+   "bad_edges": 0,
+   "open_edges": 12,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "HoodEye.R": {
+   "quads": 21,
+   "non_quads": 0,
+   "tris": 42,
+   "bad_edges": 0,
+   "open_edges": 12,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "EarFin.L": {
+   "quads": 32,
+   "non_quads": 0,
+   "tris": 64,
+   "bad_edges": 0,
+   "open_edges": 16,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "EarFin.R": {
+   "quads": 32,
+   "non_quads": 0,
+   "tris": 64,
+   "bad_edges": 0,
+   "open_edges": 16,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "DorsalFin": {
+   "quads": 32,
+   "non_quads": 0,
+   "tris": 64,
+   "bad_edges": 0,
+   "open_edges": 16,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "BobberOrnament": {
+   "quads": 122,
+   "non_quads": 0,
+   "tris": 244,
+   "bad_edges": 0,
+   "open_edges": 16,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Head": {
+   "quads": 125,
+   "non_quads": 0,
+   "tris": 250,
+   "bad_edges": 0,
+   "open_edges": 20,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Hair": {
+   "quads": 112,
+   "non_quads": 0,
+   "tris": 224,
+   "bad_edges": 0,
+   "open_edges": 112,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Poncho": {
+   "quads": 192,
+   "non_quads": 0,
+   "tris": 384,
+   "bad_edges": 0,
+   "open_edges": 48,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Arm.L": {
+   "quads": 109,
+   "non_quads": 0,
+   "tris": 218,
+   "bad_edges": 0,
+   "open_edges": 28,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Arm.R": {
+   "quads": 109,
+   "non_quads": 0,
+   "tris": 218,
+   "bad_edges": 0,
+   "open_edges": 28,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Leg.L": {
+   "quads": 40,
+   "non_quads": 0,
+   "tris": 80,
+   "bad_edges": 0,
+   "open_edges": 16,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Boot.L": {
+   "quads": 141,
+   "non_quads": 0,
+   "tris": 282,
+   "bad_edges": 0,
+   "open_edges": 12,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Leg.R": {
+   "quads": 40,
+   "non_quads": 0,
+   "tris": 80,
+   "bad_edges": 0,
+   "open_edges": 16,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Boot.R": {
+   "quads": 141,
+   "non_quads": 0,
+   "tris": 282,
+   "bad_edges": 0,
+   "open_edges": 12,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Strap": {
+   "quads": 80,
+   "non_quads": 0,
+   "tris": 160,
+   "bad_edges": 0,
+   "open_edges": 40,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "FishPouch": {
+   "quads": 100,
+   "non_quads": 0,
+   "tris": 200,
+   "bad_edges": 0,
+   "open_edges": 14,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "Drawstrings": {
+   "quads": 64,
+   "non_quads": 0,
+   "tris": 128,
+   "bad_edges": 0,
+   "open_edges": 16,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  },
+  "FishingRod": {
+   "quads": 133,
+   "non_quads": 0,
+   "tris": 266,
+   "bad_edges": 0,
+   "open_edges": 12,
+   "flipped": 0,
+   "zero_area": 0,
+   "max_valence": 4
+  }
+ }
+}

@@ -146,10 +146,11 @@ function showResult(res, recs) {
   setTimeout(() => setMode('result'), 350);
 }
 
-function backTo3D() {
+function backTo3D(caught = false) {
   show($('result'), false);
   hunt.stop();
   world.endHunt();
+  if (caught) world.nakssi.celebrate();
   setMode('explore');
 }
 
@@ -178,7 +179,7 @@ function frame(now) {
       if (input.wasPressed('KeyB', 'Tab', 'Escape')) closeDex();
       break;
     case 'result':
-      if (input.wasPressed('Space', 'Enter', 'Escape') || input.mouse.clicked || input.tap) { sfx.select(); backTo3D(); }
+      if (input.wasPressed('Space', 'Enter', 'Escape') || input.mouse.clicked || input.tap) { sfx.select(); backTo3D(true); }
       break;
     case 'fishing':
       hunt.update(dt, input);

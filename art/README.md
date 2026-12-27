@@ -25,6 +25,22 @@ python build_fishing2d.py  # 2D 물속 단면
   - `*_Visual`(노란 구)은 위치 확인용이므로 게임에서는 꺼도 됨
 - 바다(`Water`)는 반투명 머티리얼이 FBX로 완벽히 넘어가지 않으므로 Unity에서 물 셰이더로 교체 권장
 
+## 주인공 — `nakssi`
+`python build_nakssi.py` (`pip install bpy pillow` 필요, `--no-render`를 붙이면 미리보기 생략)
+
+| 파일 | 설명 |
+|---|---|
+| `blender/nakssi.blend` | 원본 (쿼드 메시 + 뼈대) |
+| `export/nakssi.glb` / `nakssi.fbx` | 게임용 / Unity용 (텍스처 포함) |
+| `export/nakssi_atlas.png`, `nakssi_face.png` | 색·무늬 아틀라스(512), 표정 6칸(기본·행복·놀람 / 결의·졸림·깜빡임) |
+| `export/nakssi_topology.json` | 파츠별 쿼드/삼각형/오류 검사 결과 |
+| `preview/nakssi_preview.png` | 4면도 + 와이어프레임 |
+
+- 1,970 쿼드 = 3,940 tris (낚싯대 포함), 삼각형·N각형 0, 꼭짓점당 엣지 최대 4
+- 후드 입구와 얼굴은 동심원 루프, 팔꿈치·무릎은 접히는 자리에 루프 추가, 둥근 끝은 극점 대신 격자로 마감
+- 후드에 가려지는 뒤통수 등 안 보이는 면은 만들지 않음 (후드를 벗기려면 머리 뒤를 채워야 함)
+- 스크립트가 쿼드가 아닌 면, 뒤집힌 면, 겹친 엣지, 4,000 tris 초과를 발견하면 멈춘다
+
 ## 2D 낚시 화면 — `fishing2d`
 | 파일 | 설명 |
 |---|---|
