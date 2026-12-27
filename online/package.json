@@ -3,11 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test --test-reporter=spec",
+    "build": "node build.mjs",
+    "pretest": "npm run build",
+    "test": "node --test --test-force-exit --test-reporter=spec test/*.test.js",
+    "predev": "npm run build",
     "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
-    "deploy": "node scripts/deploy.mjs"
+    "deploy": "npm run build && node scripts/deploy.mjs"
   },
   "devDependencies": {
+    "esbuild": "^0.25.12",
+    "galmuri": "^2.40.3",
+    "three": "^0.180.0",
     "wrangler": "^4.177.0"
   }
 }

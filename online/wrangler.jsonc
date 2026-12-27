@@ -3,9 +3,9 @@
   "name": "fishhhhh",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "d1_databases": [{ "binding": "DB", "database_name": "fishhhhh", "database_id": "local", "migrations_dir": "migrations" }],
-  "durable_objects": { "bindings": [{ "name": "GUARD", "class_name": "Guard" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Guard"] }],
+  "durable_objects": { "bindings": [{ "name": "GUARD", "class_name": "Guard" }, { "name": "ROOM", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Guard"] }, { "tag": "v2", "new_sqlite_classes": ["Room"] }],
   "observability": { "enabled": true }
 }

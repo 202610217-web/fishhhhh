@@ -825,3 +825,5 @@ function text(c, s, x, y, size, color, align = 'left', stroke = false, min = 22)
   c.fillStyle = color;
   c.fillText(s, x, y);
 }
+
+export { text, panel, VW, VH, LURE_R, BITE_T };

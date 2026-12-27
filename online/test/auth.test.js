@@ -1,33 +1,13 @@
 // 실제 Worker + D1 + Durable Object 를 내 컴퓨터에서 띄워 놓고 요청을 보내 본다
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { createServer } from 'node:net';
+import { startServer } from '../test-lib/server.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'fish-')), root = new URL('..', import.meta.url).pathname;
-const bin = join(root, 'node_modules/wrangler/bin/wrangler.js'), opt = { cwd: root, env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } };
-let proc, base, out = '';
-
-before(async () => {
-  execFileSync(process.execPath, [bin, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir], { ...opt, stdio: 'pipe' });
-  const port = await new Promise((r) => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
-  base = `http://localhost:${port}`;
-  proc = spawn(process.execPath, [bin, 'dev', '--port', String(port), '--persist-to', dir, '--inspector-port', '0'], opt);
-  proc.stdout.on('data', (d) => (out += d)); proc.stderr.on('data', (d) => (out += d));
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(base + '/api/me')).ok) return; } catch {} await new Promise((r) => setTimeout(r, 250)); }
-  throw new Error('서버가 켜지지 않음\n' + out);
-});
-after(async () => { proc?.kill(); await new Promise((r) => (proc?.exitCode === null ? proc.once('exit', r) : r())); rmSync(dir, { recursive: true, force: true }); });
-
-let ipN = 0;
-const newIp = () => `203.0.113.${++ipN}`;
-async function post(path, body, { ip = newIp(), cookie = '', origin = base, type = 'application/json' } = {}) {
-  const r = await fetch(`${base}/api/${path}`, { method: 'POST', headers: { 'content-type': type, ...(origin ? { origin } : {}), cookie, 'cf-connecting-ip': ip }, body: typeof body === 'string' ? body : JSON.stringify(body) });
-  return { status: r.status, body: await r.json(), set: r.headers.get('set-cookie') || '', cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
-}
+let S, base, post, newIp, dir;
+before(async () => { S = await startServer(); ({ base, post, newIp, dir } = S); });
+after(() => S?.stop());
 const me = async (cookie) => (await (await fetch(base + '/api/me', { headers: { cookie } })).json()).user;
 const PW = 'blue-fish-77!';
 
@@ -52,7 +32,7 @@ test('같은 아이디는 대소문자가 달라도 못 만든다 (동시에 가
 });
 test('잘못된 아이디와 비밀번호는 가입이 안 된다', async () => {
   const ip = newIp();
-  for (const [name, password] of [['a', PW], ['a'.repeat(13), PW], ['<b>hi</b>', PW], ['두 칸', PW], ['shorty', '1234567'], ['longpw', 'x'.repeat(65)], ['weak1', '12345678'], ['samepw', 'samepw99'], [123, PW], ['nopw', undefined]])
+  for (const [name, password] of [['a', PW], ['a'.repeat(13), PW], ['<b>hi</b>', PW], ['두 칸', PW], ['shorty', '1234567'], ['longpw', 'x'.repeat(65)], ['시발점', PW], ['weak1', '12345678'], ['samepw', 'samepw99'], [123, PW], ['nopw', undefined]])
     assert.equal((await post('signup', { name, password }, { ip })).status, 400, String(name));
 });
 test('틀린 비밀번호와 없는 아이디는 같은 답을 준다', async () => {
@@ -105,5 +85,5 @@ test('저장소 어디에도 비밀번호 원문과 쿠키 원문이 없다', as
   const all = Buffer.concat(files.map((f) => readFileSync(f)));
   assert.ok(all.includes('seal'), '검사할 데이터가 있어야 한다');
   assert.ok(!all.includes(PW)); assert.ok(!all.includes(s.cookie.split('=')[1]));
-  assert.ok(!out.includes(PW), '로그에도 없어야 한다');
+  assert.ok(!S.out.includes(PW), '로그에도 없어야 한다');
 });

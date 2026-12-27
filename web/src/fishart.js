@@ -5,11 +5,12 @@
 
 const OUT = '#1b1a2e';
 const cache = new Map();
-const norm = document.createElement('canvas').getContext('2d');
+let norm = null; // 처음 쓸 때 만든다 (서버에서 물고기 정보만 불러올 때는 document 가 없다)
 const rgbCache = new Map();
 function rgb(c) {
   let v = rgbCache.get(c);
   if (v) return v;
+  norm ||= document.createElement('canvas').getContext('2d');
   norm.fillStyle = '#000';
   norm.fillStyle = c;
   const s = norm.fillStyle;

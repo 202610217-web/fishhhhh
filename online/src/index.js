@@ -1,10 +1,12 @@
-// 온라인 낚시 게임 Worker: 가입, 로그인, 로그아웃, 내 정보
+// 온라인 낚시 게임 Worker: 가입, 로그인, 로그아웃, 내 정보, 방 만들기와 접속 확인
 import { ALGO, randomHex, sameHash, sha256 } from './password.js';
+import { hasBad, ROOM_ABC, ROOM_RE } from '../shared/chat.js';
 export { Guard } from './guard.js';
+export { Room } from './room.js';
 
 const COOKIE = '__Host-session', DAYS = 30, MAX_SESSIONS = 5, MAX_BODY = 1024;
 // [최대 횟수, 기간(초)]
-const LIMIT = { loginIp: [30, 900], loginIdIp: [5, 900], loginId: [50, 900], signupIp: [5, 3600] };
+const LIMIT = { loginIp: [30, 900], loginIdIp: [5, 900], loginId: [50, 900], signupIp: [5, 3600], newRoom: [30, 600], join: [60, 600] };
 const NAME = /^[A-Za-z0-9가-힣_]{2,12}$/;
 const WEAK = new Set(['12345678', '123456789', '1234567890', 'password', 'password1', 'qwertyui', 'qwerty123', '11111111', '00000000', 'abcd1234', 'asdf1234', '1q2w3e4r']);
 
@@ -59,6 +61,7 @@ export async function currentUser(req, env) {
 async function signup(req, env, url) {
   const { name, key, password } = readAccount(await readBody(req, url));
   if (!NAME.test(name)) throw new Fail(400, '아이디는 한글, 영어, 숫자, _ 로 2~12글자여야 해요.');
+  if (hasBad(name)) throw new Fail(400, '그 아이디는 쓸 수 없어요.');
   if (password.length < 8 || password.length > 64) throw new Fail(400, '비밀번호는 8~64글자여야 해요.');
   if (WEAK.has(password.toLowerCase()) || password.toLowerCase().includes(key)) throw new Fail(400, '너무 쉬운 비밀번호예요. 다른 걸로 정해 주세요.');
   const taken = () => new Fail(409, '이미 있는 아이디예요.');
@@ -96,7 +99,39 @@ async function logout(req, env, url) {
   return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
 }
 
+// ---------- 방 ----------
+const room = (env, code) => env.ROOM.get(env.ROOM.idFromName(code));
+async function newRoom(req, env, url) {
+  await readBody(req, url);
+  const u = await currentUser(req, env);
+  if (!u) throw new Fail(401, '다시 로그인해 주세요.');
+  await limit(guard(env, 'user:' + u.id), 'newRoom', LIMIT.newRoom);
+  for (let i = 0; i < 5; i++) {
+    const code = [...crypto.getRandomValues(new Uint32Array(6))].map((v) => ROOM_ABC[v % ROOM_ABC.length]).join('');
+    if (await room(env, code).create(code)) return json({ code }, 201);
+  }
+  throw new Fail(503, '방을 만들지 못했어요. 다시 해 주세요.');
+}
+/** 브라우저는 웹소켓이 거절된 까닭을 알 수 없어서, 일단 받은 뒤 번호와 함께 닫는다 */
+function refuse(code, reason) {
+  const [a, b] = Object.values(new WebSocketPair());
+  b.accept(); b.send(JSON.stringify({ t: 'bye', c: code, why: reason })); b.close(code, reason);
+  return new Response(null, { status: 101, webSocket: a });
+}
+async function connect(req, env, url) {
+  if (req.headers.get('upgrade') !== 'websocket') throw new Fail(426, '웹소켓으로 접속해야 해요.');
+  if (req.headers.get('origin') !== url.origin) throw new Fail(403, '허용되지 않은 곳에서 온 요청이에요.');
+  const code = (url.searchParams.get('room') || '').toUpperCase(), u = await currentUser(req, env);
+  if (!u) return refuse(4001, '다시 로그인해 주세요.');
+  if (!ROOM_RE.test(code)) return refuse(4004, '그런 방이 없어요.');
+  if (await guard(env, 'user:' + u.id).hit('join', ...LIMIT.join)) return refuse(4008, '너무 자주 접속했어요. 잠시 뒤에 다시 해 주세요.');
+  // 방에는 서버가 확인한 사람 정보만 새로 만들어 넘긴다
+  return room(env, code).fetch(new Request('https://room/', { headers: { upgrade: 'websocket', 'x-uid': String(u.id), 'x-name': encodeURIComponent(u.name), 'x-room': code } }));
+}
+
 const ROUTES = {
+  'POST /api/rooms': newRoom,
+  'GET /api/ws': connect,
   'POST /api/signup': signup,
   'POST /api/login': login,
   'POST /api/logout': logout,
