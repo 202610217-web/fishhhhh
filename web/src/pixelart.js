@@ -176,7 +176,7 @@ const PLANTS = [
   ['....rr......', '...rrrr.....', '....rr..r...', '....b..rrr..', '..a.b...b...', '...bbbbbb...'],
 ];
 const PCOL = { a: '#b6d96a', b: '#5f8f38', w: '#fff6e0', y: '#f5c542', r: '#ef7f8a' };
-export function scatterPlants(meshes, makeMat, count = 620) {
+export function scatterPlants(meshes, makeMat, count = 620, avoid = () => false) {
   // 풀밭 삼각형 위에 넓이에 비례해 뿌린다
   const tris = []; let total = 0;
   for (const m of meshes) {
@@ -208,7 +208,7 @@ export function scatterPlants(meshes, makeMat, count = 620) {
       let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
       const pos = tr[0].clone().addScaledVector(tr[1].clone().sub(tr[0]), u).addScaledVector(tr[2].clone().sub(tr[0]), v);
       q.setFromAxisAngle(up, r() * Math.PI);
-      im.setMatrixAt(i, M.compose(pos, q, new THREE.Vector3(1, 1, 1).multiplyScalar(0.85 + r() * 0.5)));
+      im.setMatrixAt(i, M.compose(pos, q, new THREE.Vector3(1, 1, 1).multiplyScalar(avoid(pos) ? 0 : 0.85 + r() * 0.5)));
     }
     im.receiveShadow = true;
     im.frustumCulled = false;

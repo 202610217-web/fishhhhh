@@ -5,11 +5,13 @@ import { FISH, RARITY, MUTATIONS, drawFish, depthLabel, mutatedLook, fitLen } fr
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
 import { Save } from './save.js';
+import { openShop, openTank, renderPanel } from './panels.js';
+import { RODS } from './economy.js';
 import fontUrl from 'galmuri/dist/Galmuri11-Bold.woff2';
 
 // 한글 도트 폰트 (Galmuri, OFL)
 const pixelFont = new FontFace('Galmuri', `url(${fontUrl})`, { weight: '100 900' });
-pixelFont.load().then((f) => document.fonts.add(f)).catch(() => {});
+pixelFont.load().then((f) => { document.fonts.add(f); world.redrawLabels(); }).catch(() => {});
 
 const $ = (id) => document.getElementById(id);
 const input = new Input();
@@ -45,15 +47,17 @@ function toast(textHtml, color = '#fff', dur = 1.6) {
   toastTimer = setTimeout(() => el.classList.remove('on'), dur * 1000);
 }
 
+let hudHtml = '';
 function updateHud() {
-  $('hud').innerHTML = `🪙 <b>${save.coins.toLocaleString('ko-KR')}</b> &nbsp;·&nbsp; 🐟 잡은 물고기 <b>${save.total}</b>마리 &nbsp;·&nbsp; 📖 도감 <b>${save.species}</b> / ${FISH.length}`;
+  const r = save.rate, html = `🪙 <b>${save.coins.toLocaleString('ko-KR')}</b>${r ? ` <span class="rate">+${r.toFixed(1)}/초</span>` : ''} &nbsp;·&nbsp; 🐟 잡은 물고기 <b>${save.total}</b>마리 &nbsp;·&nbsp; 📖 도감 <b>${save.species}</b> / ${FISH.length}`;
+  if (html !== hudHtml) $('hud').innerHTML = hudHtml = html;
 }
 
 const TOUCH_HINTS = {
-  explore: '왼쪽 <b>조이스틱</b> 이동 · 화면 <b>드래그</b> 시점 · 노란 표시에서 <b>🎣</b> 낚시',
+  explore: '왼쪽 <b>조이스틱</b> 이동 · 화면 <b>드래그</b> 시점 · 표시된 곳에서 <b>탭</b>해 낚시·입장',
 };
 const HINTS = {
-  explore: '<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>드래그 / ←→</b> 시점 · <b>휠</b> 줌 · <b>E</b> 낚시 · <b>B</b> 도감 · <b>M</b> 소리',
+  explore: '<b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>드래그 / ←→</b> 시점 · <b>휠</b> 줌 · <b>E</b> 낚시·들어가기 · <b>B</b> 도감 · <b>M</b> 소리',
 };
 function setMode(m) {
   mode = m;
@@ -61,7 +65,7 @@ function setMode(m) {
   show($('hint'), !!hints[m]);
   if (hints[m]) $('hint').innerHTML = hints[m];
   document.body.dataset.mode = m;
-  show($('hud'), ['explore', 'dex'].includes(m));
+  show($('hud'), ['explore', 'dex', 'busy'].includes(m));
   show($('clock'), !['title', 'loading'].includes(m));
   if (m !== 'explore') show($('prompt'), false);
 }
@@ -106,6 +110,35 @@ function closeDex() {
   setMode(prevMode);
 }
 
+// ---------------- 집 · 어항 · 대장간 ----------------
+const syncTank = () => world.room.setTank(save.data.tankLv, save.data.tank, save.rate);
+function syncRod() { fishing.rod = RODS[save.data.rod]; world.setRod(fishing.rod.color, save.data.rod === 0); }
+const panelCtx = { save, sfx, fishCanvas, toast, onTank: () => { syncTank(); updateHud(); }, onRod: () => { syncRod(); updateHud(); world.nakssi.celebrate(); } };
+function openPanel(which) {
+  sfx.select();
+  (which === 'tank' ? openTank : openShop)(panelCtx);
+  show($('panel'), true);
+  setMode('panel');
+}
+function closePanel() { show($('panel'), false); setMode('explore'); }
+$('panelClose').addEventListener('click', () => { if (mode === 'panel') closePanel(); });
+async function goThrough(inside) {
+  setMode('busy');
+  sfx.select();
+  $('fade').classList.add('on');
+  await wait(0.28);
+  if (inside) syncTank();
+  world.setInside(inside);
+  await wait(0.12);
+  $('fade').classList.remove('on');
+  setMode('explore');
+}
+function usePlace(p) {
+  if (p.id === 'house') goThrough(true);
+  else if (p.id === 'exit') goThrough(false);
+  else openPanel(p.id);
+}
+
 // ---------------- 흐름 ----------------
 async function startFishing(spot) {
   setMode('busy');
@@ -141,7 +174,7 @@ function showResult(res, recs) {
   $('resultDesc').innerHTML = res.catches.map((k) => {
     const m = k.mut >= 0 ? MUTATIONS[k.mut] : null;
     return `${m ? `<b style="color:${m.color}">${m.name}</b> ` : ''}${k.sp.name} ${k.cm.toFixed(1)}cm · +${k.coins.toLocaleString('ko-KR')}`;
-  }).join('<br>');
+  }).join('<br>') + '<br>🎒 가방에 담았어요. 집 어항에 넣으면 초당 골드를 벌어요!';
   show($('result'), true);
   setTimeout(() => setMode('result'), 350);
 }
@@ -155,7 +188,9 @@ function backTo3D(caught = false) {
 }
 
 // ---------------- 메인 루프 ----------------
-let last = performance.now();
+let last = performance.now(), awayGain = null;
+addEventListener('pagehide', () => save.store());
+document.addEventListener('visibilitychange', () => { if (document.hidden) save.store(); });
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -167,16 +202,22 @@ function frame(now) {
       if (input.any) { sfx.init(); sfx.select(); show($('title'), false); updateHud(); setMode('explore'); }
       break;
     case 'explore': {
-      const spot = world.nearSpot();
-      show($('prompt'), !!spot);
+      const spot = world.nearSpot(), place = spot ? null : world.nearPlace();
+      show($('prompt'), !!(spot || place));
+      if (place) { const h = input.isTouch ? `👆 &nbsp;탭해서 ${place.verb}` : `<b>E</b> &nbsp;${place.verb}`; if ($('prompt').dataset.h !== h) { $('prompt').innerHTML = h; $('prompt').dataset.h = h; } } else $('prompt').dataset.h = '';
       if (spot) $('prompt').innerHTML = input.isTouch ? `🎣 &nbsp;탭해서 ${spot.name}에서 낚시` : `<b>E</b> &nbsp;${spot.name}에서 낚시`;
       if (spot && input.wasPressed('KeyE')) {
         startFishing(spot);
+      } else if (place && input.wasPressed('KeyE')) {
+        usePlace(place);
       } else if (input.wasPressed('KeyB', 'Tab')) openDex();
       break;
     }
     case 'dex':
       if (input.wasPressed('KeyB', 'Tab', 'Escape')) closeDex();
+      break;
+    case 'panel':
+      if (input.wasPressed('Escape', 'KeyE')) closePanel(); else renderPanel();
       break;
     case 'result':
       if (input.wasPressed('Space', 'Enter', 'Escape') || input.mouse.clicked || input.tap) { sfx.select(); backTo3D(true); }
@@ -184,6 +225,13 @@ function frame(now) {
     case 'fishing':
       fishing.update(dt, input);
       break;
+  }
+
+  // 어항 수입 (자리를 비웠다 돌아오면 그동안 번 골드를 알려 준다)
+  if (mode !== 'loading') {
+    if (mode !== 'title') { const away = save.tick(); if (away) awayGain = away; }
+    if (awayGain && mode === 'explore') { toast(`<span class="small">쉬는 동안 어항이<br>+${Math.floor(awayGain.gain).toLocaleString('ko-KR')} 🪙 벌었어요!</span>`, '#ffd98a', 3.2); sfx.coin(); awayGain = null; }
+    if (mode === 'explore') updateHud();
   }
 
   // 터치 버튼 표시용: 낚시 단계와 액션 버튼 글자
@@ -220,6 +268,7 @@ for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => sfx.init
 window.__fish = { world, fishing, input, save, FISH, drawFish, mutatedLook, get mode() { return mode; } };
 
 world.load().then(() => {
+  syncTank(); syncRod(); world.redrawLabels();
   show($('loading'), false);
   show($('start'), true);
   setMode('title');

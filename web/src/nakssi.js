@@ -30,6 +30,7 @@ export class Nakssi {
       }
       o.material = mats[m.name];
     });
+    this.splitRod(root);
     this.hangLine = root.getObjectByName('FishingLine');
     this.lineOut = false;   // 찌를 던져 놓은 동안 매달린 줄을 숨긴다
     this.pose = null;       // 낚시 동작 이름 (POSES)
@@ -51,6 +52,30 @@ export class Nakssi {
     this.bob = { x: 0, vx: 0, z: 0, vz: 0 }; this.lastTurn = null;
     this.nextBlink = 2; this.mood = null; this.moodT = 0;
   }
+
+  /** 낚싯대만 따로 떼어 색을 바꿀 수 있게 한다 (Rod 뼈에만 붙은 삼각형) */
+  splitRod(root) {
+    this.rodParts = [];
+    const skins = [];
+    root.traverse((o) => { if (o.isSkinnedMesh) skins.push(o); });
+    for (const o of skins) {
+      const ri = o.skeleton.bones.findIndex((b) => b.name === 'Rod'), g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+      const on = (v) => [0, 1, 2, 3].some((k) => si.getComponent(v, k) === ri && sw.getComponent(v, k) > 0.9);
+      const rod = [], rest = [], ix = g.index.array;
+      if (o.name.startsWith('FishingLine')) continue;
+      for (let i = 0; i < ix.length; i += 3) (on(ix[i]) && on(ix[i + 1]) && on(ix[i + 2]) ? rod : rest).push(ix[i], ix[i + 1], ix[i + 2]);
+      if (!rod.length || !rest.length) { if (rod.length) this.rodParts.push({ mesh: o, base: o.material }); continue; }
+      const g2 = new THREE.BufferGeometry();
+      for (const [k, a] of Object.entries(g.attributes)) g2.setAttribute(k, a);
+      g2.setIndex(rod); g.setIndex(rest);
+      const m = new THREE.SkinnedMesh(g2, o.material);
+      m.castShadow = true; m.frustumCulled = false; m.bind(o.skeleton, o.bindMatrix); m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale);
+      o.parent.add(m);
+      this.rodParts.push({ mesh: m, base: o.material });
+    }
+  }
+  /** mat 가 없으면 기본 대나무 낚싯대 */
+  setRod(mat) { for (const r of this.rodParts) r.mesh.material = mat || r.base; }
 
   turn(name, q) {
     const r = this.rest[name];

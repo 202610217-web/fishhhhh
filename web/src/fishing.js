@@ -4,10 +4,10 @@
 import * as THREE from 'three';
 import { Dice3D } from './dice3d.js';
 import { Fx, RAINBOW } from './fx.js';
+import { RODS } from './economy.js';
 import { pickSpecies, drawFish, RARITY, FISH, MUTATIONS, rollDice, rollMutation, coinsFor, mutatedLook, spriteAspect, fitLen } from './fish.js';
 
 const VW = 1920, VH = 1080;          // 오버레이 UI 가상 해상도
-const BAITS = 6;                     // 미끼 수. 물고기가 물면 하나 쓴다 (허탕이면 그대로)
 const LURE_R = 2.6;                  // 찌에서 이 거리(m) 안의 물고기가 다가온다
 const BITE_T = 1.3;                  // 챔질할 수 있는 시간
 const LANES = [0, 3, 6, 9];   // 물이 깊어지는 지점부터의 바다 쪽 거리(m)
@@ -32,20 +32,21 @@ function speciesOdds(spot, sp) {
 
 // 어종별 꼬리 프레임 4장 텍스처 (도트 스프라이트를 그대로 텍스처로)
 const texCache = new Map();
-function framesFor(sp) {
-  let fr = texCache.get(sp.id);
+export function framesFor(sp, mut = -1) {
+  const key = sp.id + mut;
+  let fr = texCache.get(key);
   if (fr) return fr;
   const gw = 48, asp = spriteAspect(sp), gh = Math.round(gw * asp);
   fr = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
     const f = i & 3, dir = i < 4 ? 1 : -1;
     const cv = Object.assign(document.createElement('canvas'), { width: gw + 2, height: gh + 2 });
-    drawFish(cv.getContext('2d'), sp, (gw + 2) / 2, (gh + 2) / 2, gw, dir, (f + 0.5) / 5.5, { px: 1 });
+    drawFish(cv.getContext('2d'), mutatedLook(sp, mut, i * 0.25), (gw + 2) / 2, (gh + 2) / 2, gw, dir, (f + 0.5) / 5.5, { px: 1 });
     const t = new THREE.CanvasTexture(cv);
     t.magFilter = t.minFilter = THREE.NearestFilter;
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   });
-  texCache.set(sp.id, fr);
+  texCache.set(key, fr);
   return fr;
 }
 
@@ -57,6 +58,7 @@ export class Fishing {
     this.world = world;
     this.sfx = sfx;
     this.phase = 'idle';
+    this.rod = RODS[0]; // 들고 있는 낚싯대 (economy.js)
     this.t = 0;
     this.group = new THREE.Group();
     world.scene.add(this.group);
@@ -97,7 +99,7 @@ export class Fishing {
     Object.assign(this, opts);
     this.phase = 'intro';
     this.timer = 0;
-    this.baits = BAITS;
+    this.baits = this.rod.baits;
     this.reload = 0;
     this.fx.clear();
     this.timeScale = 1;
@@ -141,7 +143,7 @@ export class Fishing {
     return V(sp.x, f.y, sp.z).addScaledVector(fw, f.lane).addScaledVector(right, f.side);
   }
   spawnFish(initial) {
-    const sp = pickSpecies(this.spot, 0);
+    const sp = pickSpecies(this.spot, this.rod.rare);
     const cm = rand(sp.len[0], sp.len[1]);
     const want = rand(sp.depth[0], sp.depth[1]);
     const lane = this.laneBase + LANES[clamp(Math.floor(want * LANES.length), 0, LANES.length - 1)] + rand(-0.8, 0.8);
@@ -393,8 +395,8 @@ export class Fishing {
     if (this.timer < 0.35) return;
     this.setPose('reel');
     const f = this.lured, rar = f.sp.rarity;
-    if (action) { this.pull += 0.085 - rar * 0.007; this.sfx.reel(); this.pump = 1; this.spark(this.world.bobber.position, 5, [0xffffff, 0x9fe0ff], 3.5); }
-    if (holding) this.pull += (0.42 - rar * 0.03) * dt;
+    if (action) { this.pull += (0.085 - rar * 0.007) * this.rod.reel; this.sfx.reel(); this.pump = 1; this.spark(this.world.bobber.position, 5, [0xffffff, 0x9fe0ff], 3.5); }
+    if (holding) this.pull += (0.42 - rar * 0.03) * this.rod.reel * dt;
     this.pump = Math.max(0, (this.pump || 0) - dt * 6);
     this.pull = clamp(this.pull - (0.07 + rar * 0.025) * dt, 0.02, 1);
     if ((this.clk = (this.clk || 0) - dt) <= 0 && holding) { this.clk = 0.07; this.sfx.reel(); }
@@ -492,7 +494,7 @@ export class Fishing {
   startDice() {
     const c = this.cur;
     c.dice = rollDice();
-    c.luck = c.dice.reduce((a, b) => a * b, 1);
+    c.luck = c.dice.reduce((a, b) => a * b, 1) * this.rod.luck; // 좋은 낚싯대일수록 행운이 곱해진다
     c.mut = rollMutation(c.luck);
     c.coins = coinsFor(c.sp, c.cm, c.mut);
     if (c.mut >= 0 && MUTATIONS[c.mut].scale) c.cm = Math.round(c.cm * MUTATIONS[c.mut].scale * 10) / 10;
@@ -663,7 +665,8 @@ export class Fishing {
     panel(c, 24, py, 330, 140);
     text(c, `📍 ${this.spotName}`, 48, py + 32, 33, '#fff4dc', 'left');
     text(c, '미끼', 48, py + 76, 22, '#f2c46a', 'left');
-    for (let i = 0; i < BAITS; i++) { c.fillStyle = i < this.baits ? '#fff4dc' : '#6b4a30'; c.fillRect(118 + i * 36, py + 70, 28, 12); }
+    const bw = 216 / this.rod.baits;
+    for (let i = 0; i < this.rod.baits; i++) { c.fillStyle = i < this.baits ? '#fff4dc' : '#6b4a30'; c.fillRect(118 + i * bw, py + 70, bw - 8, 12); }
     text(c, `🪙 ${fmt(this.coins)}   🐟 ${this.catches.length}`, 48, py + 112, 22, '#ffd23f', 'left');
 
     if (this.phase === 'intro') {

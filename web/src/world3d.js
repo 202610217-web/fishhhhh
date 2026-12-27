@@ -4,10 +4,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import glbUrl from '../../art/export/world3d.glb';
 import nakssiUrl from '../../art/export/nakssi.glb';
 import { Nakssi } from './nakssi.js';
+import { Smithy, Room, makeLabel } from './buildings.js';
 import { PixelPipeline, dotted, scatterPlants, pixelFace, pixelAtlas } from './pixelart.js';
 
 const N = 110, SIZE = 100, STEP = SIZE / N; // build_world3d.py 의 지형 격자와 동일
 const PLAYER_R = 0.4;
+const ROOM = 300;           // 집 안이 놓인 곳 (x)
+const SMITHY = [-7.5, 7];   // 대장간 자리 (x, z). 앞은 -z 쪽
 const SPOTS = {
   FishingSpot_Dock: { id: 'dock', name: '부두', face: [-1, 0] },
   FishingSpot_Beach: { id: 'beach', name: '남쪽 해변', face: [0, 1] },
@@ -204,7 +207,8 @@ export class World3D {
     // 풀밭에 풀포기와 꽃
     const lawns = [];
     root.getObjectByName('Terrain').traverse((o) => { if (o.isMesh && (o.material === mats.M_Grass || o.material === mats.M_GrassDark)) lawns.push(o); });
-    if (lawns.length) this.scene.add(...scatterPlants(lawns, (map) => toon(0xffffff, { map, alphaTest: 0.5, side: THREE.DoubleSide, transparent: true, depthWrite: false })).map((m) => { m.renderOrder = 3; return m; }));
+    if (lawns.length) this.scene.add(...scatterPlants(lawns, (map) => toon(0xffffff, { map, alphaTest: 0.5, side: THREE.DoubleSide, transparent: true, depthWrite: false }), 620,
+      (p) => Math.abs(p.x - SMITHY[0]) < 3.2 && Math.abs(p.z - SMITHY[1]) < 2.6).map((m) => { m.renderOrder = 3; return m; }));
 
     // 물: 높이맵 텍스처로 해안선 거품을 그리는 도트 셰이더
     const R = N + 1, hm = new Uint8Array(R * R * 4);
@@ -280,6 +284,25 @@ export class World3D {
     const hc = this.hutBox.getCenter(V());
     lampAt(V(hc.x + 2.2, this.heightAt(hc.x + 2.2, this.hutBox.max.z + 1.2).y, this.hutBox.max.z + 1.2));
 
+    // 대장간
+    this.smithy = new Smithy(toon);
+    const [sx, sz] = SMITHY, sy = Math.max(...[-2.6, 2.6].flatMap((a) => [-2.1, 2.1].map((b) => this.terrainAt(sx + a, sz + b))));
+    this.smithy.group.position.set(sx, sy - 0.2, sz);
+    this.scene.add(this.smithy.group);
+    // 집 안 (들어갈 때만 보인다)
+    this.room = new Room(toon);
+    this.room.group.position.x = ROOM;
+    this.room.group.visible = false;
+    this.scene.add(this.room.group);
+    this.inside = false;
+    // 문 앞 표시와 이름표
+    const hb = this.hutBox, door = V(hb.min.x - 0.9, 0, hb.getCenter(V()).z);
+    this.places = [
+      { id: 'house', name: '우리 집', verb: '집에 들어가기', x: door.x, z: door.z, r: 1.7, label: makeLabel('우리 집'), y: hb.max.y - 1.0 },
+      { id: 'smithy', name: '대장간', verb: '대장간 — 낚싯대 사기', x: sx, z: sz - 3.1, r: 2.2, label: makeLabel('대장간', '#ffd98a'), y: sy + 5.0, lz: sz - 1.5 },
+    ];
+    for (const p of this.places) { p.label.position.set(p.x, p.y, p.lz ?? p.z); this.scene.add(p.label); }
+
     const spawn = root.getObjectByName('PlayerSpawn').getWorldPosition(V());
     this.pos.set(spawn.x, 0, spawn.z);
     this.groundY = this.heightAt(spawn.x, spawn.z).y;
@@ -303,10 +326,14 @@ export class World3D {
     return x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z;
   }
   heightAt(x, z) {
+    if (this.inside) return { y: 0, dock: false };
     if (this.onDock(x, z)) return { y: this.dockBox.max.y, dock: true };
     return { y: this.terrainAt(x, z), dock: false };
   }
   canStand(x, z) {
+    if (this.inside) return this.room.canStand(x - ROOM, z, PLAYER_R);
+    const q = SMITHY;
+    if (Math.abs(x - q[0]) < 2.9 + PLAYER_R && Math.abs(z - q[1]) < 2.3 + PLAYER_R) return false;
     const h = this.heightAt(x, z);
     if (!h.dock && h.y < -0.45) return false; // 물에 들어가지 않음
     if (Math.hypot(x, z) > 48) return false;
@@ -460,6 +487,31 @@ export class World3D {
     for (const s of this.spots) if (Math.hypot(this.pos.x - s.pos.x, this.pos.z - s.pos.z) < 2.8) return s;
     return null;
   }
+  /** 말을 걸거나 들어갈 수 있는 가까운 곳: { id, verb } */
+  nearPlace() {
+    if (this.inside) {
+      const x = this.pos.x - ROOM, z = this.pos.z, r = this.room;
+      if (Math.abs(x) < 1.3 && z > 2.9) return { id: 'exit', verb: '밖으로 나가기' };
+      if (z < r.tz + r.D / 2 + 1.9 && Math.abs(x) < r.W / 2 + 0.8) return { id: 'tank', verb: '어항 돌보기' };
+      return null;
+    }
+    return this.places.find((p) => Math.hypot(this.pos.x - p.x, this.pos.z - p.z) < p.r) || null;
+  }
+  setInside(on) {
+    this.inside = on;
+    // 빛은 그대로 두고(셰이더 재컴파일 방지) 나머지 바깥 풍경만 숨긴다
+    const keep = new Set([this.player, this.bobber, this.line, this.room.group]);
+    if (on) { this.hidden = this.scene.children.filter((o) => !o.isLight && !keep.has(o) && o.visible); for (const o of this.hidden) o.visible = false; }
+    else { for (const o of this.hidden || []) o.visible = true; this.hidden = []; }
+    this.room.group.visible = on;
+    if (on) { this.pos.set(ROOM, 0, 2.6); this.facing = Math.PI; this.yaw = 0; this.pitch = 0.34; this.outDist = this.camDist; this.camDist = 7.5; }
+    else { const p = this.places[0]; this.pos.set(p.x - 0.2, 0, p.z); this.facing = -Math.PI / 2; this.yaw = -Math.PI / 2 - 0.4; this.pitch = 0.38; this.camDist = this.outDist; }
+    this.groundY = this.heightAt(this.pos.x, this.pos.z).y;
+    this.moveAmt = 0; this.camInit = false;
+  }
+  setRod(color, plain) { this.nakssi.setRod(plain ? null : toon(new THREE.Color(color).getHex(), { emissive: new THREE.Color(color).getHex(), emissiveIntensity: 0.3 })); }
+  redrawLabels() { for (const p of this.places || []) p.label.redraw(); if (this.room) this.room.label.redraw(); }
+
   facingVec() { return V(Math.sin(this.facing), 0, Math.cos(this.facing)); }
 
   /** 찌를 내놓는다 (위치는 fishing.js가 움직인다) */
@@ -472,6 +524,12 @@ export class World3D {
     this.time += dt;
     const t = this.time;
     this.updateDay(dt);
+    if (this.inside) { // 집 안은 늘 따뜻하고 밝다
+      this.room.update(dt, this.pos.x - ROOM, this.pos.z, this.scene.background);
+      this.scene.background.setHex(0x2a1810); this.scene.fog.color.setHex(0x2a1810);
+      this.hemi.color.setHex(0xfff0d8); this.hemi.groundColor.setHex(0xc09a70); this.hemi.intensity = 1.9;
+      this.sun.color.setHex(0xffe8c8); this.sun.intensity = 1.5; this.sun.position.set(18, 50, 40);
+    } else if (this.smithy) this.smithy.update(dt, this.clock().night);
     if (!this.root) { this.updateCamera(dt, 'loading'); return; }
 
     if (mode === 'explore') this.updateMove(dt, input);
@@ -486,7 +544,7 @@ export class World3D {
       if (input.isDown('ArrowDown')) this.pitch -= 1.0 * dt;
       this.camDist *= 1 + input.mouse.wheel * 0.001;
       this.pitch = Math.min(1.15, Math.max(0.1, this.pitch));
-      this.camDist = Math.min(18, Math.max(4, this.camDist));
+      this.camDist = Math.min(this.inside ? 10 : 18, Math.max(4, this.camDist));
     }
 
     // 지면 높이 따라가기 (부두 올라갈 때 부드럽게)
@@ -544,6 +602,9 @@ export class World3D {
     if (this.waterUniforms) this.waterUniforms.time.value = t;
 
     this.updateCamera(dt, mode);
+    const rows = this.pipe.mat.uniforms.res.value.y, exp = mode !== 'title' && !this.fishing;
+    if (this.inside) { this.room.label.fit(rows, this.camera.fov); this.room.label.visible = mode === 'explore' && this.pos.z > 0.6; }
+    else for (const p of this.places) { p.label.fit(rows, this.camera.fov); p.label.visible = exp && Math.hypot(this.pos.x - p.x, this.pos.z - p.z) < 26; }
   }
 
   updateMove(dt, input) {
@@ -601,8 +662,11 @@ export class World3D {
     const dir = V(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
     // 오두막 안으로 카메라가 들어가지 않게 거리를 줄인다
     const hb = this.hutBox, desired = V();
+    const q = SMITHY, qy = this.smithy.group.position.y + 5;
     for (let d = this.camDist; d >= 1.5; d -= 0.25) {
       desired.copy(look).addScaledVector(dir, d);
+      if (this.inside) break;
+      if (Math.abs(desired.x - q[0]) < 3.5 && Math.abs(desired.z - q[1]) < 3.1 && desired.y < qy) continue;
       const inHut = desired.x > hb.min.x - 0.4 && desired.x < hb.max.x + 0.4 && desired.z > hb.min.z - 0.4 &&
         desired.z < hb.max.z + 0.4 && desired.y < hb.max.y + 0.4;
       if (!inHut) break;
